@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-11-27T23:02:17.991Z",
+  "updated": "2026-11-29T15:37:18.441Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,26 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.15",
-    "tag": "v1.11.15",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.15/THHO-Client-Setup-1.11.15.exe",
-    "size": 127375393,
-    "notes": "**patsches**\n\n- patsches",
-    "date": "2026-11-27T16:31:18.250Z",
-    "linux": {
-      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.15/THHO-Client-1.11.15-linux.tar.gz",
-      "size": 150178691
-    },
-    "mac": {
-      "arm64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.15/THHO-Client-1.11.15-mac-arm64.zip",
-        "size": 143028833
-      },
-      "x64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.15/THHO-Client-1.11.15-mac-x64.zip",
-        "size": 148153179
-      }
-    }
+    "version": "1.11.16",
+    "tag": "v1.11.16",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.16/THHO-Client-Setup-1.11.16.exe",
+    "size": 133671370,
+    "notes": "**Handy App Neue kristalle**\n\n- Handy App Neue kristalle",
+    "date": "2026-11-29T15:37:17.863Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
