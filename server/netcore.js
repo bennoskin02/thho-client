@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 20;
+const VERSION = 21;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -263,11 +263,11 @@ async function handle(req) {
     const tag = await ipTag(req);
     if (tag) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
-    let until = 0, reason = '';
+    let until = 0, reason = '', by = '';
     const ban = await store.get(['ban', me.uuid]);
-    if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; }
-    if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; } }
-    return json({ banned: until > now, until, reason });
+    if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
+    if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; by = 'Bann-Umgehung'; } }
+    return json({ banned: until > now, until, reason, by });
   }
 
   // Abfrage für Spieler in der Nähe: { ids: [uuid ohne Striche, …] }
@@ -730,7 +730,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       if (ipTagV) await store.set(['banip', ipTagV], { until, uuid: to, reason }, until - Date.now());
       // Falls gerade online: Spiel sofort schließen.
       const box = (await store.get(['inbox', to])) || [];
-      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'close', arg: 'Gebannt: ' + reason, at: Date.now() });
+      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'ban', arg: until + '|' + reason, at: Date.now() });
+      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'close', arg: 'Gebannt: ' + reason, at: Date.now() }); // für ältere Clients
       await store.set(['inbox', to], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
       return json({ ok: true, until });
     }
