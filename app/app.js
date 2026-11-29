@@ -1,0 +1,331 @@
+'use strict';
+// THHO-App: spricht mit dem THHO-Netz (gleicher Server wie Launcher und Spiel).
+// Anmeldung über einen 6-stelligen Code aus dem Launcher (Community → Handy verbinden).
+(function () {
+  var DEFAULT_NET = 'https://thh-netzweiter.bennoskin02.workers.dev';
+  var $ = function (s) { return document.querySelector(s); };
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var store = {
+    get: function (k) { try { return localStorage.getItem('thho-app-' + k); } catch (e) { return null; } },
+    set: function (k, v) { try { if (v == null) localStorage.removeItem('thho-app-' + k); else localStorage.setItem('thho-app-' + k, v); } catch (e) { } }
+  };
+  var S = { base: '', token: store.get('token'), me: null, friends: null, admin: false, chat: null, timers: [] };
+  // Ersatz-Kopf (Steve), falls ein Skin nicht geladen werden kann
+  var STEVE = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="#b4846c"/><rect width="8" height="2" fill="#2b1e10"/><rect y="2" width="1" height="1" fill="#2b1e10"/><rect x="7" y="2" width="1" height="1" fill="#2b1e10"/><rect x="1" y="4" width="2" height="1" fill="#fff"/><rect x="5" y="4" width="2" height="1" fill="#fff"/><rect x="2" y="4" width="1" height="1" fill="#523d89"/><rect x="5" y="4" width="1" height="1" fill="#523d89"/><rect x="3" y="5" width="2" height="1" fill="#94604a"/><rect x="2" y="6" width="4" height="1" fill="#6a3f2f"/></svg>');
+  document.addEventListener('error', function (e) { var i = e.target; if (i && i.tagName === 'IMG' && i.src !== STEVE && /mc-heads/.test(i.src)) i.src = STEVE; }, true);
+  var head = function (uuid, size) { return 'https://mc-heads.net/avatar/' + encodeURIComponent(uuid || 'MHF_Steve') + '/' + (size || 64); };
+
+  // ---------- Design ----------
+  function setLook(l) {
+    if (['schwarz', 'launcher', 'hell'].indexOf(l) < 0) l = 'schwarz';
+    document.documentElement.dataset.look = l; store.set('look', l);
+    var tc = { schwarz: '#0b0b0d', launcher: '#0d0617', hell: '#f2f3f7' }[l];
+    var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = tc;
+    $$('#looks button').forEach(function (b) { b.classList.toggle('a', b.dataset.look === l); });
+  }
+  setLook(store.get('look') || 'schwarz');
+
+  var toastT;
+  function toast(t) { var el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 2800); }
+
+  // ---------- Server ----------
+  function api(path, body) {
+    var opt = { method: body === undefined ? 'GET' : 'POST', headers: {} };
+    if (S.token) opt.headers.Authorization = 'Bearer ' + S.token;
+    if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    return fetch(S.base + path, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 401 && S.token) { logout('Deine Verbindung ist abgelaufen. Bitte neu verbinden.'); throw new Error('abgemeldet'); }
+        if (!r.ok) throw new Error(d.error || 'Server nicht erreichbar');
+        return d;
+      });
+    });
+  }
+  function findBase() {
+    var q = new URLSearchParams(location.search).get('net'); // nur zum Testen
+    if (q && /^https?:\/\//.test(q)) { S.base = q.replace(/\/+$/, ''); return Promise.resolve(); }
+    return fetch('../thho-config.json?t=' + Date.now()).then(function (r) { return r.json(); })
+      .then(function (c) { S.base = String((c && c.net) || DEFAULT_NET).replace(/\/+$/, ''); })
+      .catch(function () { S.base = DEFAULT_NET; });
+  }
+
+  // ---------- Navigation ----------
+  var current = '';
+  function go(name) {
+    if (!S.token && name !== 'connect') name = 'connect';
+    current = name;
+    $$('.screen').forEach(function (s) { s.hidden = s.id !== 's-' + name; });
+    $('#nav').hidden = name === 'connect' || name === 'chat';
+    $$('#nav button').forEach(function (b) { b.classList.toggle('a', b.dataset.go === name); });
+    if (name !== 'chat') S.chat = null;
+    window.scrollTo(0, 0);
+    if (name === 'home') loadHome();
+    if (name === 'friends') loadFriends();
+    if (name === 'profile') renderProfile();
+    if (name === 'admin') loadAdmin();
+  }
+  document.addEventListener('click', function (e) {
+    var g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
+    var l = e.target.closest('#looks [data-look]'); if (l) setLook(l.dataset.look);
+  });
+
+  // ---------- Verbinden ----------
+  $('#code').addEventListener('input', function (e) {
+    var d = e.target.value.replace(/\D/g, '').slice(0, 6);
+    e.target.value = d.length > 3 ? d.slice(0, 3) + ' ' + d.slice(3) : d;
+    if (d.length === 6) connect();
+  });
+  $('#connectBtn').addEventListener('click', connect);
+  var connecting = false;
+  function connect() {
+    var code = $('#code').value.replace(/\D/g, '');
+    if (code.length !== 6) { $('#connectErr').textContent = 'Der Code hat 6 Ziffern.'; return; }
+    if (connecting) return; connecting = true;
+    $('#connectErr').textContent = ''; $('#connectBtn').disabled = true;
+    api('/pair/claim', { code: code }).then(function (d) {
+      S.token = d.token; store.set('token', d.token); store.set('name', d.name); store.set('uuid', d.uuid);
+      $('#code').value = '';
+      toast('Verbunden als ' + d.name);
+      start();
+    }).catch(function (e) { $('#connectErr').textContent = e.message; })
+      .then(function () { connecting = false; $('#connectBtn').disabled = false; });
+  }
+  function logout(msg) {
+    S.token = null; S.me = null; S.friends = null; S.admin = false;
+    store.set('token', null); store.set('name', null); store.set('uuid', null);
+    $('#navAdmin').hidden = true;
+    go('connect');
+    if (msg) $('#connectErr').textContent = msg;
+  }
+  $('#logoutBtn').addEventListener('click', function () { if (confirm('Dieses Handy vom THHO Client abmelden?')) logout(); });
+
+  // ---------- Start ----------
+  var hours = function (ms) { var h = (ms || 0) / 3600000; return h < 1 ? Math.round(h * 60) + ' Min.' : (h < 10 ? h.toFixed(1).replace('.', ',') : Math.round(h)) + ' Std.'; };
+  function loadSelf() {
+    return api('/self', {}).then(function (me) {
+      S.me = me;
+      $('#hello').textContent = 'Hey ' + me.name;
+      $('#meHead').src = head(me.uuid, 84);
+      $('#gems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
+      renderBonus();
+      var st = me.stats || {};
+      $('#stToday').textContent = hours(st.today); $('#stWeek').textContent = hours(st.week); $('#stTotal').textContent = hours(st.total);
+      var goal = 7 * 3600000; // Ziel: 1 Stunde am Tag
+      $('#stBar').style.width = Math.min(100, Math.round((st.week || 0) / goal * 100)) + '%';
+      $('#stHint').textContent = st.week ? (st.week >= goal ? 'Wochenziel geschafft!' : 'Noch ' + hours(goal - st.week) + ' bis zum Wochenziel (7 Std.)') : 'Starte den THHO Client, dann siehst du hier deine Spielzeit.';
+    });
+  }
+  function bonusAmount(streak) { return 20 + (Math.min(7, streak) - 1) * 5; }
+  function renderBonus() {
+    var b = (S.me && S.me.bonus) || { today: false, streak: 0 };
+    var shown = b.today ? b.streak : b.streak; // abgeholte Tage
+    $('#streak').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return '<i class="' + (i <= shown ? 'ok' : '') + '"></i>'; }).join('');
+    var next = b.today ? Math.min(7, b.streak + 1) : Math.min(7, b.streak + 1);
+    var btn = $('#bonusBtn');
+    if (b.today) { btn.disabled = true; btn.textContent = 'Morgen +' + bonusAmount(next); }
+    else { btn.disabled = false; btn.innerHTML = '+' + bonusAmount(next) + ' <i class="gemi"></i>'; }
+  }
+  $('#bonusBtn').addEventListener('click', function () {
+    var btn = $('#bonusBtn'); btn.disabled = true;
+    api('/bonus', {}).then(function (r) {
+      if (r.already) toast('Heute schon abgeholt – morgen wieder!');
+      else toast('+' + r.amount + ' Kristalle! Sie kommen beim nächsten Spielstart an.');
+      S.me.bonus = { today: true, streak: r.streak };
+      renderBonus();
+    }).catch(function (e) { toast(e.message); btn.disabled = false; });
+  });
+  var STATUS = { online: 'Im Launcher', ingame: 'Spielt', away: 'Abwesend', dnd: 'Bitte nicht stören', offline: 'Offline' };
+  function statusText(f) {
+    if (!f.online) return f.seen ? 'Zuletzt ' + ago(f.seen) : 'Offline';
+    if (f.status === 'ingame') return f.server ? 'Spielt auf ' + f.server : 'Spielt Minecraft';
+    return STATUS[f.status] || 'Online';
+  }
+  function dotClass(f) { return !f.online ? '' : f.status === 'ingame' ? 'ingame' : f.status === 'away' ? 'away' : f.status === 'dnd' ? 'dnd' : 'on'; }
+  function ago(t) {
+    var m = Math.round((Date.now() - t) / 60000);
+    if (m < 2) return 'gerade eben'; if (m < 60) return 'vor ' + m + ' Min.';
+    var h = Math.round(m / 60); if (h < 24) return 'vor ' + h + ' Std.';
+    var d = Math.round(h / 24); return d === 1 ? 'gestern' : 'vor ' + d + ' Tagen';
+  }
+  function loadHome() {
+    loadSelf().catch(function (e) { toast(e.message); });
+    api('/announce/current').then(function (r) {
+      var a = r.announce; $('#announce').hidden = !a;
+      if (a) { $('#anTitle').textContent = a.title || ('Ansage von ' + (a.from || 'THHO')); $('#anText').textContent = a.text; }
+    }).catch(function () { });
+    loadFriendsData().then(renderHomeFriends).catch(function () { });
+  }
+  function renderHomeFriends() {
+    var on = (S.friends.friends || []).filter(function (f) { return f.online; });
+    $('#onCount').textContent = on.length;
+    $('#onHeads').innerHTML = on.slice(0, 5).map(function (f) { return '<img src="' + head(f.uuid, 40) + '" alt="">'; }).join('');
+    $('#tLive').hidden = !on.length;
+    $('#liveList').innerHTML = on.slice(0, 4).map(function (f) {
+      return '<div class="row"><img class="av sm" src="' + head(f.uuid, 40) + '" alt=""><div><b>' + esc(f.name) + '</b><small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div></div>';
+    }).join('');
+  }
+
+  // ---------- Freunde ----------
+  function loadFriendsData() {
+    return Promise.all([api('/friends'), api('/chat/unread').catch(function () { return {}; })]).then(function (r) {
+      S.friends = r[0]; S.unread = r[1] || {};
+      var n = Object.keys(S.unread).reduce(function (a, k) { return a + (S.unread[k] || 0); }, 0);
+      $('#unreadBadge').hidden = !n;
+      return S.friends;
+    });
+  }
+  function loadFriends() {
+    if (!S.friends) $('#friendList').innerHTML = '<div class="empty">Lädt …</div>';
+    loadFriendsData().then(renderFriends).catch(function (e) { $('#friendList').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
+  function renderFriends() {
+    var d = S.friends, inc = d.incoming || [], out = d.outgoing || [];
+    var req = inc.map(function (r) {
+      return '<div class="item"><img class="av sm" src="' + head(r.uuid, 40) + '" alt=""><div class="info"><b>' + esc(r.name) + '</b><small>möchte dein Freund sein</small></div>' +
+        '<button class="btn" data-acc="' + esc(r.uuid) + '">Annehmen</button><button class="btn ghost" data-dec="' + esc(r.uuid) + '">✕</button></div>';
+    }).join('') + out.map(function (r) {
+      return '<div class="item"><img class="av sm" src="' + head(r.uuid, 40) + '" alt=""><div class="info"><b>' + esc(r.name) + '</b><small>Anfrage gesendet</small></div></div>';
+    }).join('');
+    $('#reqs').innerHTML = req ? '<h3 class="sect">Anfragen</h3>' + req + '<h3 class="sect">Deine Freunde</h3>' : '';
+    var list = (d.friends || []).slice().sort(function (a, b) { return (b.online - a.online) || ((b.status === 'ingame') - (a.status === 'ingame')) || a.name.localeCompare(b.name); });
+    $('#friendList').innerHTML = list.length ? list.map(function (f) {
+      var u = (S.unread || {})[f.uuid];
+      return '<div class="item" data-chat="' + esc(f.uuid) + '"><img class="av sm" src="' + head(f.uuid, 40) + '" alt="">' +
+        '<div class="info"><b>' + esc(f.name) + '</b>' + (f.pro ? ' <span class="badge">PRO</span>' : '') + '<small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div>' +
+        (u ? '<span class="ubadge">' + u + '</span>' : '') + '</div>';
+    }).join('') : '<div class="empty">Noch keine Freunde. Füge oben jemanden mit seinem Minecraft-Namen hinzu.</div>';
+  }
+  $('#s-friends').addEventListener('click', function (e) {
+    var a = e.target.closest('[data-acc]'), d = e.target.closest('[data-dec]'), c = e.target.closest('[data-chat]');
+    if (a) return api('/friends/accept', { uuid: a.dataset.acc }).then(function () { toast('Ihr seid jetzt Freunde!'); loadFriends(); }).catch(function (x) { toast(x.message); });
+    if (d) return api('/friends/decline', { uuid: d.dataset.dec }).then(loadFriends).catch(function (x) { toast(x.message); });
+    if (c) openChat(c.dataset.chat);
+  });
+  function addFriend() {
+    var n = $('#addName').value.trim(); if (!n) return toast('Bitte einen Minecraft-Namen eingeben');
+    api('/friends/add', { name: n }).then(function (r) { toast(r.friends ? 'Du und ' + r.name + ' seid jetzt Freunde!' : 'Anfrage an ' + r.name + ' gesendet'); $('#addName').value = ''; loadFriends(); })
+      .catch(function (e) { toast(e.message); });
+  }
+  $('#addBtn').addEventListener('click', addFriend);
+  $('#addName').addEventListener('keydown', function (e) { if (e.key === 'Enter') addFriend(); });
+
+  // ---------- Chat ----------
+  function openChat(uuid) {
+    var f = ((S.friends && S.friends.friends) || []).filter(function (x) { return x.uuid === uuid; })[0]; if (!f) return;
+    S.chat = { uuid: uuid, last: '' };
+    $('#chatName').textContent = f.name; $('#chatStatus').textContent = statusText(f); $('#chatHead').src = head(uuid, 40);
+    $('#msgs').innerHTML = '<div class="empty">Lädt …</div>';
+    go('chat'); S.chat = { uuid: uuid, last: '' };
+    loadChat();
+  }
+  function msgHtml(m) {
+    var mine = S.me ? m.from === S.me.uuid : m.from === store.get('uuid');
+    var t = new Date(m.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    var body = m.type === 'text' ? esc(m.text) : m.type === 'image' ? 'Bild – im Launcher ansehen' : m.type === 'clip' ? 'Clip – im Launcher ansehen' : 'Skin-Emote: ' + esc(m.emoteName || m.emote || '');
+    return '<div class="msg ' + (mine ? 'me' : '') + (m.type !== 'text' ? ' media' : '') + '">' + body + '<small>' + t + '</small></div>';
+  }
+  function loadChat() {
+    var c = S.chat; if (!c) return;
+    api('/chat/' + c.uuid).then(function (r) {
+      if (S.chat !== c) return;
+      var msgs = r.messages || [], key = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].id : '');
+      if (key === c.last) return; c.last = key;
+      var box = $('#msgs');
+      box.innerHTML = msgs.length ? msgs.map(msgHtml).join('') : '<div class="empty">Noch keine Nachrichten. Schreib die erste!</div>';
+      box.scrollTop = box.scrollHeight;
+      if (S.unread) delete S.unread[c.uuid];
+    }).catch(function (e) { toast(e.message); });
+  }
+  function sendMsg() {
+    var c = S.chat, inp = $('#msgIn'), text = inp.value.trim(); if (!c || !text) return;
+    inp.value = '';
+    api('/chat/send', { to: c.uuid, type: 'text', text: text }).then(function () { c.last = ''; loadChat(); }).catch(function (e) { inp.value = text; toast(e.message); });
+  }
+  $('#sendBtn').addEventListener('click', sendMsg);
+  $('#msgIn').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendMsg(); });
+  $('#chatBack').addEventListener('click', function () { go('friends'); });
+
+  // ---------- Profil ----------
+  function renderProfile() {
+    var me = S.me || { name: store.get('name'), uuid: store.get('uuid') };
+    $('#profHead').src = head(me.uuid, 128); $('#profName').textContent = me.name || '';
+    $('#profPro').hidden = !me.pro;
+    $('#profGems').textContent = me.crystals == null ? '' : me.crystals.toLocaleString('de-DE') + ' Kristalle';
+    setLook(store.get('look') || 'schwarz');
+    var ios = /iPhone|iPad/.test(navigator.userAgent), standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    $('#installHint').innerHTML = standalone ? 'Die App ist auf deinem Startbildschirm. 👍'
+      : ios ? 'Tippe in Safari unten auf <b>Teilen</b> und dann auf <b>Zum Home-Bildschirm</b>. Dann öffnet sich THHO wie eine richtige App.'
+        : 'Tippe im Browser-Menü auf <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b>.';
+  }
+
+  // ---------- Admin ----------
+  function loadAdmin() {
+    $('#admList').innerHTML = '<div class="empty">Lädt …</div>';
+    api('/admin/online').then(function (r) {
+      var p = r.players || [];
+      $('#admCount').textContent = '(' + p.length + ')';
+      $('#admList').innerHTML = p.length ? p.map(function (x) {
+        return '<div class="item" data-uuid="' + esc(x.uuid) + '" data-name="' + esc(x.name) + '"><img class="av sm" src="' + head(x.uuid, 40) + '" alt=""><div class="info"><b>' + esc(x.name) + '</b>' +
+          (x.pro ? ' <span class="badge">PRO</span>' : '') + '<small>' + esc(x.server || 'Im Launcher') + '</small></div>' +
+          '<button class="btn ghost" data-adm="kick">Kick</button><button class="btn red" data-adm="ban">Bann</button></div>';
+      }).join('') : '<div class="empty">Gerade ist niemand online.</div>';
+    }).catch(function (e) { $('#admList').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
+  $('#admList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-adm]'); if (!b) return;
+    var row = b.closest('[data-uuid]'), name = row.dataset.name, to = row.dataset.uuid;
+    if (b.dataset.adm === 'kick') {
+      var why = prompt(name + ' kicken – Grund:', ''); if (why === null) return;
+      api('/admin/act', { to: to, kind: 'kick', arg: why }).then(function () { toast(name + ' wird gekickt'); }).catch(function (x) { toast(x.message); });
+    } else {
+      var reason = prompt(name + ' für 1 Tag sperren – Grund:', ''); if (reason === null) return;
+      api('/admin/ban', { to: to, minutes: 1440, reason: reason }).then(function () { toast(name + ' ist 1 Tag gesperrt'); loadAdmin(); }).catch(function (x) { toast(x.message); });
+    }
+  });
+  $('#anSend').addEventListener('click', function () {
+    var text = $('#anTextIn').value.trim(); if (!text) return toast('Bitte einen Text eingeben');
+    api('/admin/announce', { title: $('#anTitleIn').value.trim(), text: text, seconds: Number($('#anSecs').value) })
+      .then(function () { toast('Ansage gesendet'); $('#anTextIn').value = ''; $('#anTitleIn').value = ''; }).catch(function (e) { toast(e.message); });
+  });
+
+  // ---------- Start der App ----------
+  function start() {
+    if (!S.token) { go('connect'); return; }
+    go('home');
+    api('/admin/me').then(function (r) { S.admin = !!r.admin; $('#navAdmin').hidden = !S.admin; }).catch(function () { });
+  }
+  // Regelmäßig auffrischen (nur wenn die App sichtbar ist)
+  setInterval(function () {
+    if (document.hidden || !S.token) return;
+    if (current === 'chat') loadChat();
+  }, 4000);
+  setInterval(function () {
+    if (document.hidden || !S.token) return;
+    if (current === 'home') loadHome(); else if (current === 'friends') loadFriends(); else loadFriendsData().catch(function () { });
+  }, 30000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.token && current === 'home') loadHome(); });
+
+  // ---------- Auto-Update ----------
+  // Beim Veröffentlichen der Website bekommt die App eine neue Versionskennung (version.txt).
+  // Ist sie anders als beim Start, lädt sich die App selbst neu – nie mitten im Tippen.
+  var myVersion = null;
+  function checkUpdate() {
+    fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (v) {
+      v = (v || '').trim(); if (!/^[0-9a-f]{6,40}$/.test(v)) return;
+      if (myVersion === null) { myVersion = v; return; }
+      if (v === myVersion) return;
+      var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.value;
+      if (typing) return; // später nochmal
+      toast('Neue Version der App – wird geladen …');
+      if (swReg) swReg.update().catch(function () { });
+      setTimeout(function () { location.reload(); }, 1200);
+    }).catch(function () { });
+  }
+  var swReg = null;
+  checkUpdate();
+  setInterval(function () { if (!document.hidden) checkUpdate(); }, 10 * 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkUpdate(); });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (r) { swReg = r; }).catch(function () { });
+  findBase().then(start);
+})();
