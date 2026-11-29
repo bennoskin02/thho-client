@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-11-29T16:15:55.552Z",
+  "updated": "2026-11-29T17:51:25.807Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,12 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.17",
-    "tag": "v1.11.17",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.17/THHO-Client-Setup-1.11.17.exe",
-    "size": 139847580,
-    "notes": "**Fixx**\n\n- Fixx",
-    "date": "2026-11-29T16:15:54.974Z"
+    "version": "1.11.18",
+    "tag": "v1.11.18",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.18/THHO-Client-Setup-1.11.18.exe",
+    "size": 146016588,
+    "notes": "**Verbesserungen und Fehlerbehebungen**\n\n- Verbesserungen und Fehlerbehebungen",
+    "date": "2026-11-29T17:51:25.095Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
