@@ -274,7 +274,7 @@ section { padding-bottom: 130px; scroll-margin-top: 100px; }
 .cape canvas { display: block; width: 100%; aspect-ratio: 10 / 16; margin-top: -2px; image-rendering: auto; filter: drop-shadow(0 18px 22px rgba(0,0,0,.5)); }
 .cape figcaption { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; font-weight: 700; font-size: 15px; }
 .cape .price { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 99px; font-size: 13px; color: var(--diamond); background: rgba(34,211,238,.12); }
-.cape .price svg { width: 13px; height: 13px; }
+.cape .price svg { width: 14px; height: 12px; }
 
 /* ===== Video ===== */
 .player { position: relative; max-width: 1040px; margin: 0 auto; border-radius: 30px; padding: 2px; isolation: isolate; overflow: hidden;
@@ -427,6 +427,30 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
 .offer h3 { margin: 0 0 4px; font-size: 18px; }
 .offer p { margin: 0; color: var(--muted); font-size: 14px; }
 @media (max-width: 800px) { .offers { grid-template-columns: 1fr; } }
+/* Neu: THHO Handy App – direkt unter dem Download */
+.appsec { display: grid; grid-template-columns: 1.1fr .9fr; gap: 48px; align-items: center; margin: 10px 0 70px; padding: 44px; border-radius: 24px; background: var(--glass); border: 1px solid var(--line); }
+.appsec .newtag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .08em; padding: 5px 10px; border-radius: 99px; background: var(--a); color: #0a0a0a; }
+.appsec h2 { font-size: clamp(32px, 4vw, 48px); line-height: 1.05; margin: 14px 0 12px; }
+.appsec p.lead2 { color: var(--muted); font-size: 17px; line-height: 1.6; max-width: 30em; margin: 0 0 22px; }
+.appsec ul { list-style: none; padding: 0; margin: 0 0 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
+.appsec li { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+.appsec li svg { width: 18px; height: 18px; color: var(--a); flex: none; }
+.appsec .how { color: var(--muted); font-size: 13.5px; margin-top: 14px; line-height: 1.6; }
+.appsec .how b { color: var(--text); font-weight: 600; }
+.iphone { position: relative; width: min(300px, 78vw); aspect-ratio: 390 / 844; margin: 0 auto; padding: 11px; border-radius: 52px; background: #1b1c20;
+  box-shadow: inset 0 0 0 2px #3a3b42, inset 0 0 0 5px #0d0e10, 0 30px 70px -30px rgba(0,0,0,.8); }
+.iphone::before { content: ""; position: absolute; left: -3px; top: 24%; width: 3px; height: 9%; border-radius: 2px 0 0 2px; background: #2a2b31; box-shadow: 0 -12% 0 #2a2b31; }
+.iphone::after { content: ""; position: absolute; right: -3px; top: 30%; width: 3px; height: 13%; border-radius: 0 2px 2px 0; background: #2a2b31; }
+.iphone .scr { position: relative; width: 100%; height: 100%; border-radius: 42px; overflow: hidden; background: #0b0b0d; }
+.iphone .scr { display: flex; flex-direction: column; }
+.iphone .sbar { flex: none; height: 7.2%; display: flex; align-items: center; justify-content: space-between; padding: 0 11% 0 13%; font-size: 12px; font-weight: 600; color: #fff; }
+.iphone .sbar i { display: inline-flex; gap: 4px; align-items: center; }
+.iphone .sbar i b { display: block; width: 3px; border-radius: 1px; background: #fff; }
+.iphone .sbar i u { display: block; width: 20px; height: 10px; border-radius: 3px; border: 1.5px solid rgba(255,255,255,.8); position: relative; margin-left: 4px; }
+.iphone .sbar i u::after { content: ""; position: absolute; inset: 1.5px 4px 1.5px 1.5px; border-radius: 1px; background: #fff; }
+.iphone .scr img { display: block; width: 100%; flex: 1; min-height: 0; object-fit: cover; object-position: top; }
+.iphone .island { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: 30%; height: 3.4%; border-radius: 99px; background: #000; z-index: 2; }
+@media (max-width: 860px) { .appsec { grid-template-columns: 1fr; padding: 28px 20px; gap: 30px; } .appsec ul { grid-template-columns: 1fr; } }
 
 </style>
 </head>
@@ -440,7 +464,7 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
 <header class="top"><div class="navbar">
   <a class="brand" href="#"><span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path transform="scale(.0625)" fill="currentColor" fill-rule="evenodd" d="M160 64H352A96 96 0 0 1 448 160V352A96 96 0 0 1 352 448H160A96 96 0 0 1 64 352V160A96 96 0 0 1 160 64ZM136 144H280V196H136ZM182 196H234V368H182ZM296 144H348V368H296ZM234 256H296V304H234Z"/></svg></span><span>THHO <i>CLIENT</i></span></a>
   <nav class="navlinks" aria-label="Seiten"><a href="#features">Features</a><a href="#capes">Capes</a><a href="#pro">Pro</a><a href="#faq">FAQ</a><a href="https://discord.gg/S2GWjhX2UF" target="_blank" rel="noopener">Discord</a></nav>
-  <a class="btn primary small navdl" href="#download"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Download<span class="v" id="navVer">1.11.17</span></a>
+  <a class="btn primary small navdl" href="#download"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Download<span class="v" id="navVer">Beta 1.4</span></a>
 </div></header>
 <a class="sitebanner" >Die Open Beta ist da!</a>
 <main class="wrap">
@@ -466,6 +490,22 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
       <div class="chip chip-deck"><span class="dot"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><span>FPS-Boost aktiv<small>Sodium · Lithium</small></span></div>
       <div class="ddots" id="deckDots" role="tablist" aria-label="Vorschau wechseln"></div>
     </div>
+  </section>
+  <section class="appsec reveal" id="app">
+    <div>
+      <span class="newtag">NEU</span>
+      <h2>THHO Handy App</h2>
+      <p class="lead2">Freunde, Chat, Kristalle und dein täglicher App-Bonus – immer dabei. Kostenlos und ohne App Store.</p>
+      <ul>
+        <li><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Jeden Tag Kristalle abholen</li>
+        <li><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Sehen, wer gerade spielt</li>
+        <li><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Mit Freunden schreiben</li>
+        <li><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Updates kommen von selbst</li>
+      </ul>
+      <a class="btn primary magnet" href="app/">App öffnen</a>
+      <p class="how"><b>iPhone:</b> in Safari öffnen → Teilen → „Zum Home-Bildschirm“.<br><b>Android:</b> im Menü „App installieren“.<br>Verbinden: im THHO Client unter Community → „Handy verbinden“.</p>
+    </div>
+    <div class="iphone" aria-label="THHO-App auf dem iPhone"><div class="scr"><span class="island"></span><div class="sbar"><span>9:41</span><i><b style="height:4px"></b><b style="height:6px"></b><b style="height:8px"></b><b style="height:10px"></b><u></u></i></div><img src="app-start.jpg" alt="THHO-App – Startseite" loading="lazy"></div></div>
   </section>
 </main>
 
@@ -500,20 +540,13 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
     </div>
   </section>
 
-  <section id="video">
-    <div class="head center reveal"><h2>Alle 45 Module in einem Video</h2><p>Jedes Ingame-Modul einmal gezeigt – von FPS-Anzeige bis Discord-Status.</p></div>
-    <div class="player reveal">
-      <video id="modvid" poster="thho-module.jpg" muted loop playsinline preload="metadata" controls><source src="thho-module.webm" type="video/webm"><source src="thho-module.mp4" type="video/mp4"></video>
-    </div>
-  </section>
-
   <section id="angebote">
     <div class="head reveal"><h2>Neu im Shop</h2><p>Aktuelle Angebote – alles direkt im Launcher.</p></div>
     <div class="offers">
       <a class="offer reveal" style="--d:0.00s" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.17/THHO-Client-Setup-1.11.17.exe"><div class="pic"><span class="tag">NEU</span><canvas data-cape="nordlicht" data-capeimg="cape-nordlicht.png" width="200" height="320" role="img" aria-label="Pixel-Capes"></canvas></div>
         <div class="txt"><h3>Pixel-Capes</h3><p>6 neue Capes zum Anziehen – kostenlos im Launcher.</p></div></a>
-      <a class="offer reveal" style="--d:0.06s" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.17/THHO-Client-Setup-1.11.17.exe"><div class="pic"><span class="tag">SHOP</span><canvas data-cape="sakura" data-capeimg="cape-sakura.png" width="200" height="320" role="img" aria-label="Phönix-Cape"></canvas></div>
-        <div class="txt"><h3>Phönix-Cape</h3><p>Animiertes Cape für 1.200 Kristalle.</p></div></a>
+      <a class="offer reveal" style="--d:0.06s" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.17/THHO-Client-Setup-1.11.17.exe"><div class="pic"><span class="tag">SHOP</span><canvas data-cape="sakura" data-capeimg="cape-sakura.png" width="200" height="320" role="img" aria-label="Sakura-Cape"></canvas></div>
+        <div class="txt"><h3>Sakura-Cape</h3><p>Kirschblüten-Cape – animiert, im Shop.</p></div></a>
       <a class="offer reveal" style="--d:0.12s" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.17/THHO-Client-Setup-1.11.17.exe"><div class="pic"><span class="tag">SHOP</span><canvas data-cape="blackhole" data-capeimg="cape-blackhole.png" width="200" height="320" role="img" aria-label="Kosmetik-Pakete"></canvas></div>
         <div class="txt"><h3>Kosmetik-Pakete</h3><p>Hüte, Flügel und Auren im Set günstiger.</p></div></a>
     </div>
@@ -526,27 +559,27 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
     <div class="capes">
       <figure class="cape reveal" style="--d:0.00s;--glow:rgba(34,211,238,.6)">
         <div class="rod"></div><canvas data-cape="nordlicht" data-capeimg="cape-nordlicht.png" width="200" height="320" role="img" aria-label="Nordlicht-Cape"></canvas>
-        <figcaption><span>Nordlicht</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>950</span></figcaption>
+        <figcaption><span>Nordlicht</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>950</span></figcaption>
       </figure>
       <figure class="cape reveal" style="--d:0.06s;--glow:rgba(249,115,22,.65)">
         <div class="rod"></div><canvas data-cape="sakura" data-capeimg="cape-sakura.png" width="200" height="320" role="img" aria-label="Sakura-Cape"></canvas>
-        <figcaption><span>Sakura</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>300</span></figcaption>
+        <figcaption><span>Sakura</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>300</span></figcaption>
       </figure>
       <figure class="cape reveal" style="--d:0.12s;--glow:rgba(251,146,60,.5)">
         <div class="rod"></div><canvas data-cape="blackhole" data-capeimg="cape-blackhole.png" width="200" height="320" role="img" aria-label="Schwarzes-Loch-Cape"></canvas>
-        <figcaption><span>Schwarzes-Loch</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>1100</span></figcaption>
+        <figcaption><span>Schwarzes-Loch</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>1100</span></figcaption>
       </figure>
       <figure class="cape reveal" style="--d:0.18s;--glow:rgba(56,189,248,.65)">
         <div class="rod"></div><canvas data-cape="endportal" data-capeimg="cape-endportal.png" width="200" height="320" role="img" aria-label="Endportal-Cape"></canvas>
-        <figcaption><span>Endportal</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>1000</span></figcaption>
+        <figcaption><span>Endportal</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>1000</span></figcaption>
       </figure>
       <figure class="cape reveal" style="--d:0.24s;--glow:rgba(45,212,191,.55)">
         <div class="rod"></div><canvas data-cape="gewitter" data-capeimg="cape-gewitter.png" width="200" height="320" role="img" aria-label="Gewitter-Cape"></canvas>
-        <figcaption><span>Gewitter</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>900</span></figcaption>
+        <figcaption><span>Gewitter</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>900</span></figcaption>
       </figure>
       <figure class="cape reveal" style="--d:0.30s;--glow:rgba(253,224,71,.5)">
         <div class="rod"></div><canvas data-cape="abendrot" data-capeimg="cape-abendrot.png" width="200" height="320" role="img" aria-label="Abendrot-Cape"></canvas>
-        <figcaption><span>Abendrot</span><span class="price"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>800</span></figcaption>
+        <figcaption><span>Abendrot</span><span class="price"><svg class="gem" aria-hidden="true" viewBox="0 0 7 6" shape-rendering="crispEdges"><rect x="2" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="3" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="4" y="0" width="1" height="1" fill="#a5f3fc"/><rect x="1" y="1" width="1" height="1" fill="#a5f3fc"/><rect x="2" y="1" width="1" height="1" fill="#ffffff"/><rect x="3" y="1" width="1" height="1" fill="#22d3ee"/><rect x="4" y="1" width="1" height="1" fill="#22d3ee"/><rect x="5" y="1" width="1" height="1" fill="#0e7490"/><rect x="0" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="2" width="1" height="1" fill="#22d3ee"/><rect x="2" y="2" width="1" height="1" fill="#22d3ee"/><rect x="3" y="2" width="1" height="1" fill="#22d3ee"/><rect x="4" y="2" width="1" height="1" fill="#22d3ee"/><rect x="5" y="2" width="1" height="1" fill="#22d3ee"/><rect x="6" y="2" width="1" height="1" fill="#22d3ee"/><rect x="1" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="3" width="1" height="1" fill="#22d3ee"/><rect x="3" y="3" width="1" height="1" fill="#22d3ee"/><rect x="4" y="3" width="1" height="1" fill="#22d3ee"/><rect x="5" y="3" width="1" height="1" fill="#22d3ee"/><rect x="2" y="4" width="1" height="1" fill="#22d3ee"/><rect x="3" y="4" width="1" height="1" fill="#22d3ee"/><rect x="4" y="4" width="1" height="1" fill="#0e7490"/><rect x="3" y="5" width="1" height="1" fill="#0e7490"/></svg>800</span></figcaption>
       </figure>
     </div>
   </section>
@@ -942,7 +975,9 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
   var show = function (v, url, size, linux, mac) {
     if (!v || !url) return false;
     $$('.dlWin').forEach(function (a) { a.href = url; });
-    var nv = $('#navVer'); if (nv) nv.textContent = v;
+    var bm = /^(\d+)\.(\d+)\.(\d+)/.exec(v), bn = v;
+    if (bm && +bm[1] === 1 && (+bm[2] > 11 || (+bm[2] === 11 && +bm[3] >= 13))) bn = 'Beta ' + (+bm[2] - 10) + '.' + (+bm[2] === 11 ? +bm[3] - 13 : +bm[3]);
+    var nv = $('#navVer'); if (nv) nv.textContent = bn;
     if (linux && linux.url) $$('.dlLinux').forEach(function (a) { a.href = linux.url; a.hidden = false; });
     var m = mac && (mac.arm64 || mac.x64);
     if (m && m.url) $$('.dlMac').forEach(function (a) { a.href = m.url; a.hidden = false; });
