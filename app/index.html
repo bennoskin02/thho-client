@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="de" data-look="schwarz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>THHO</title>
+<meta name="description" content="Die THHO-App: Freunde, Chat, Kristalle und Tagesbonus für den THHO Client.">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="THHO">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <!-- Verbinden -->
+  <section class="screen" id="s-connect" hidden>
+    <div class="connect">
+      <img class="clogo" src="icon-192.png" alt="">
+      <h1>THHO-App</h1>
+      <p class="muted">Freunde, Chat, Kristalle und Tagesbonus – immer dabei.</p>
+      <ol class="steps">
+        <li>Öffne den <b>THHO Client</b> am PC.</li>
+        <li>Geh zu <b>Community</b> und tippe auf <b>Handy verbinden</b>.</li>
+        <li>Gib den 6-stelligen Code hier ein:</li>
+      </ol>
+      <input id="code" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456">
+      <button class="btn big" id="connectBtn">Verbinden</button>
+      <p class="err" id="connectErr"></p>
+    </div>
+  </section>
+
+  <!-- Start -->
+  <section class="screen" id="s-home" hidden>
+    <header class="hdr">
+      <img class="av" id="meHead" alt="">
+      <div class="who"><b id="hello">Hey</b><small>Schön, dass du da bist</small></div>
+      <span class="gem" id="gemPill"><i class="gemi"></i><span id="gems">–</span></span>
+    </header>
+    <div class="announce" id="announce" hidden><b id="anTitle">Ansage</b><p id="anText"></p></div>
+    <div class="tiles">
+      <div class="tile" id="tBonus">
+        <h4>App-Bonus</h4>
+        <div class="gift"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></div>
+        <div class="streak" id="streak"></div>
+        <button class="btn" id="bonusBtn">Abholen</button>
+      </div>
+      <div class="tile tap" data-go="friends">
+        <h4>Freunde</h4>
+        <div class="big" id="onCount">–</div>
+        <div class="sub"><span class="dot on"></span>gerade online</div>
+        <div class="heads" id="onHeads"></div>
+      </div>
+      <div class="tile wide">
+        <h4>Spielzeit</h4>
+        <div class="stats">
+          <div><b id="stToday">–</b><small>Heute</small></div>
+          <div><b id="stWeek">–</b><small>Diese Woche</small></div>
+          <div><b id="stTotal">–</b><small>Gesamt</small></div>
+        </div>
+        <div class="meter"><i id="stBar"></i></div>
+        <small class="muted" id="stHint"></small>
+      </div>
+      <div class="tile wide tap" data-go="friends" id="tLive">
+        <h4>Gerade online</h4>
+        <div id="liveList" class="mini"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Freunde -->
+  <section class="screen" id="s-friends" hidden>
+    <header class="ph"><h2>Freunde</h2></header>
+    <div class="addrow"><input id="addName" maxlength="16" placeholder="Minecraft-Name" autocapitalize="off" autocorrect="off"><button class="btn" id="addBtn">Hinzufügen</button></div>
+    <div id="reqs"></div>
+    <div class="list" id="friendList"></div>
+  </section>
+
+  <!-- Chat -->
+  <section class="screen" id="s-chat" hidden>
+    <header class="chathdr">
+      <button class="back" id="chatBack" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <img class="av sm" id="chatHead" alt="">
+      <div class="who"><b id="chatName"></b><small id="chatStatus"></small></div>
+    </header>
+    <div class="msgs" id="msgs"></div>
+    <div class="send"><input id="msgIn" maxlength="1000" placeholder="Nachricht …"><button class="btn" id="sendBtn">Senden</button></div>
+  </section>
+
+  <!-- Profil -->
+  <section class="screen" id="s-profile" hidden>
+    <header class="ph"><h2>Profil</h2></header>
+    <div class="card prof">
+      <img class="av lg" id="profHead" alt="">
+      <div><b id="profName"></b> <span class="badge" id="profPro" hidden>PRO</span><small class="muted" id="profGems"></small></div>
+    </div>
+    <h3 class="sect">Design</h3>
+    <div class="looks" id="looks">
+      <button data-look="schwarz"><i class="sw sw-schwarz"></i>Schwarz</button>
+      <button data-look="launcher"><i class="sw sw-launcher"></i>Wie der Launcher</button>
+      <button data-look="hell"><i class="sw sw-hell"></i>Hell</button>
+    </div>
+    <h3 class="sect">App aufs Handy</h3>
+    <div class="card muted small" id="installHint"></div>
+    <div class="card muted small">Kristalle aus dem App-Bonus kommen beim nächsten Spielstart an. Kaufen und Anziehen geht im Launcher und im Spiel.</div>
+    <button class="btn ghost full" id="logoutBtn">Abmelden</button>
+  </section>
+
+  <!-- Admin -->
+  <section class="screen" id="s-admin" hidden>
+    <header class="ph"><h2>Admin</h2><small class="muted">nur für dich</small></header>
+    <div class="card">
+      <h3>Ansage an alle</h3>
+      <input id="anTitleIn" maxlength="40" placeholder="Titel (optional)">
+      <textarea id="anTextIn" maxlength="200" rows="3" placeholder="Was sollen alle sehen?"></textarea>
+      <select id="anSecs"><option value="60">1 Minute anzeigen</option><option value="120" selected>2 Minuten anzeigen</option><option value="300">5 Minuten anzeigen</option></select>
+      <button class="btn full" id="anSend">Senden</button>
+    </div>
+    <h3 class="sect">Spieler online <small class="muted" id="admCount"></small></h3>
+    <div class="list" id="admList"></div>
+  </section>
+
+  <nav class="nav" id="nav" hidden>
+    <button data-go="home" class="a"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Start</button>
+    <button data-go="friends"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/></svg>Freunde<i class="nbadge" id="unreadBadge" hidden></i></button>
+    <button data-go="admin" id="navAdmin" hidden><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z"/></svg>Admin</button>
+    <button data-go="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profil</button>
+  </nav>
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
