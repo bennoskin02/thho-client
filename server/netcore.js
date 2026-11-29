@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 19;
+const VERSION = 20;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -243,6 +243,7 @@ async function handle(req) {
     if (b.privacy && typeof b.privacy === 'object') cur.privacy = { showServer: b.privacy.showServer !== false, showPlaytime: b.privacy.showPlaytime !== false, allowJoin: b.privacy.allowJoin !== false, public: b.privacy.public !== false, live: b.privacy.live !== false };
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
+    if ('crystals' in b) { const n = Math.floor(Number(b.crystals)); if (n >= 0 && n <= 1e9) cur.crystals = n; } // nur Anzeige in der Handy-App
     if ('version' in b) cur.mc = typeof b.version === 'string' ? b.version.slice(0, 24) : null;
     if (b.look && typeof b.look === 'object') {
       const cols = (Array.isArray(b.look.colors) ? b.look.colors : []).filter(c => HEX.test(c)).slice(0, 8);
@@ -757,6 +758,62 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       return json({ ok: true, id: rec.id });
     }
     return fail('Unbekannte Admin-Aktion', 404);
+  }
+  // ---------------- Handy-App ----------------
+  // Kopplung: Der Launcher (angemeldet) holt einen 6-stelligen Code, die App tauscht ihn gegen ein eigenes Token.
+  if (p === '/pair/new' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    let code = '';
+    for (let i = 0; i < 5 && !code; i++) { const c = String(100000 + (parseInt(randomToken().slice(0, 8), 16) % 900000)); if (!(await store.get(['pair', c]))) code = c; }
+    if (!code) return fail('Bitte nochmal versuchen');
+    await store.set(['pair', code], { uuid: me.uuid, name: me.name, at: Date.now() }, 10 * 60_000);
+    return json({ code, minutes: 10 });
+  }
+  if (p === '/pair/claim' && req.method === 'POST') {
+    // Gegen Durchprobieren: höchstens 15 Versuche pro IP in 10 Minuten
+    const tag = (await ipTag(req)) || 'x';
+    const tries = ((await store.get(['pairtry', tag])) || 0) + 1;
+    await store.set(['pairtry', tag], tries, 10 * 60_000);
+    if (tries > 15) return fail('Zu viele Versuche – warte 10 Minuten.', 429);
+    const b = await body(req);
+    const code = String(b.code || '').replace(/\D/g, '');
+    const pr = /^\d{6}$/.test(code) ? await store.get(['pair', code]) : null;
+    if (!pr) return fail('Code falsch oder abgelaufen. Hol dir im Launcher einen neuen.', 404);
+    await store.set(['pair', code], null, 1000);
+    const token = randomToken();
+    await store.set(['tok', token], { uuid: pr.uuid, name: pr.name, app: true }, 1000 * 60 * 60 * 24 * 90);
+    return json({ token, uuid: pr.uuid, name: pr.name });
+  }
+  // Eigene Daten für die App (Kristalle, Spielzeit, Pro)
+  if (p === '/self' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const v = (await store.get(['p', me.uuid])) || {};
+    const bo = await store.get(['appbonus', me.uuid]);
+    const today = new Date().toISOString().slice(0, 10);
+    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
+  }
+  // App-Bonus: einmal am Tag Kristalle fürs Öffnen der App (kommt über den Posteingang in Launcher/Spiel an)
+  if (p === '/bonus' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const day = d => new Date(d).toISOString().slice(0, 10);
+    const today = day(Date.now()), yesterday = day(Date.now() - 86400_000);
+    const bo = (await store.get(['appbonus', me.uuid])) || { day: '', streak: 0 };
+    if (bo.day === today) return json({ ok: false, already: true, streak: bo.streak });
+    const streak = bo.day === yesterday ? Math.min(7, (bo.streak || 0) + 1) : 1;
+    const amount = 20 + (streak - 1) * 5; // Tag 1: 20 … Tag 7: 50
+    await store.set(['appbonus', me.uuid], { day: today, streak }, 1000 * 60 * 60 * 24 * 30);
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'crystals', arg: amount, at: Date.now() });
+    await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+    return json({ ok: true, amount, streak });
+  }
+  // Aktuelle Ansage nur lesen (ohne den Posteingang zu leeren)
+  if (p === '/announce/current') {
+    const an = await store.get(['announce']);
+    return json({ announce: an && an.until > Date.now() ? { id: an.id, text: an.text, title: an.title || '', from: an.by || '' } : null });
   }
   // Pro, das ein Admin vergeben oder entzogen hat (null = nichts festgelegt)
   if (p === '/grant' && req.method === 'POST') {
