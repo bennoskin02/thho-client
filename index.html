@@ -332,6 +332,8 @@ details[open] summary::after { transform: rotate(135deg); background-color: var(
 footer { padding: 40px 0 46px; color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; gap: 16px 24px; flex-wrap: wrap; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 30px; }
 footer .brand { font-size: 13px; color: var(--text); }
+footer .surprise { flex-basis: 100%; margin: 4px auto 0; background: none; border: 0; padding: 2px 6px; font: inherit; font-size: 11px; color: var(--muted); opacity: .45; cursor: pointer; } /* Osterei: kleiner Knopf ganz unten */
+footer .surprise:hover { opacity: 1; color: var(--text); text-decoration: underline; }
 footer nav { display: flex; gap: 4px; flex-wrap: wrap; }
 footer nav a { text-decoration: none; padding: 7px 13px; border-radius: 11px; transition: background .25s, color .25s; }
 footer nav a:hover { background: rgba(255,255,255,.07); color: var(--text); }
@@ -622,6 +624,7 @@ header.scrolled .navbar, .tile, .num, .step, .faq details, .pro, .final, .cape, 
   <span class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path transform="scale(.0625)" fill="currentColor" fill-rule="evenodd" d="M160 64H352A96 96 0 0 1 448 160V352A96 96 0 0 1 352 448H160A96 96 0 0 1 64 352V160A96 96 0 0 1 160 64ZM136 144H280V196H136ZM182 196H234V368H182ZM296 144H348V368H296ZM234 256H296V304H234Z"/></svg><span>THHO CLIENT</span></span>
   <span class="flinks"><a href="https://discord.gg/S2GWjhX2UF" target="_blank" rel="noopener">Discord</a></span>
   <span>© 2026 THHO Client. Made By Bennoskin.</span>
+  <button class="surprise" type="button" onclick="window.open('https://www.youtube.com/watch?v=dQw4w9WgXcQ', '_blank', 'noopener')">Überraschung</button>
 </div></footer>
 <!-- Download-Daten: thho-config.json · releases/latest -->
 <script>(function client(cfg) {
