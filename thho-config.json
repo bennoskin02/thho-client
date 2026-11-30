@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-11-29T21:12:33.579Z",
+  "updated": "2026-11-30T21:37:48.834Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,26 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.19",
-    "tag": "v1.11.19",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.19/THHO-Client-Setup-1.11.19.exe",
-    "size": 152217797,
+    "version": "1.11.20",
+    "tag": "v1.11.20",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.20/THHO-Client-Setup-1.11.20.exe",
+    "size": 158418351,
     "notes": "**Verbesserungen und Fehlerbehebungen**\n\n- Verbesserungen und Fehlerbehebungen",
-    "date": "2026-11-29T20:57:01.939Z",
-    "linux": {
-      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.19/THHO-Client-1.11.19-linux.tar.gz",
-      "size": 175029256
-    },
-    "mac": {
-      "arm64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.19/THHO-Client-1.11.19-mac-arm64.zip",
-        "size": 167879110
-      },
-      "x64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.19/THHO-Client-1.11.19-mac-x64.zip",
-        "size": 173003456
-      }
-    }
+    "date": "2026-11-30T21:37:48.184Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
