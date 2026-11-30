@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 21;
+const VERSION = 23;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -84,7 +84,7 @@ const randomToken = () => [...crypto.getRandomValues(new Uint8Array(24))].map(b 
 async function body(req) { try { const t = await req.text(); return t.length > 8000 ? {} : JSON.parse(t || '{}'); } catch { return {}; } }
 async function sha256hex(t) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 function clientIp(req) { const h = req.headers; return (h.get('cf-connecting-ip') || h.get('x-forwarded-for') || h.get('x-real-ip') || '').split(',')[0].trim(); }
-/** IP als kurzes Kürzel (Hash) – nur zum Erkennen von Bann-Umgehung, die echte IP wird nie gespeichert. */
+/** IP als kurzes Kürzel (Hash) – zum Erkennen von Bann-Umgehung. Die echte IP wird nur bei Einbruchsversuchen gespeichert (logIntrusion). */
 async function ipTag(req) { const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
 
 async function who(req) {
@@ -184,6 +184,26 @@ async function verifyCertAuth(b) {
   return { prof: { id: uuid, name: tx.profileName } };
 }
 
+// ---------------- Honeypot: Wer versucht, an Admin-Funktionen zu kommen? ----------------
+const adminNames = () => String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+async function logIntrusion(store, req, me, reason) {
+  if (!me || adminNames().includes(String(me.name).toLowerCase())) return;
+  const p = (await store.get(['p', me.uuid])) || {};
+  // Nur bei Einbruchsversuchen wird die echte IP gespeichert (Beweis für eine Anzeige, 90 Tage) – bei normalen Spielern nie.
+  const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
+  const rec = { uuid: me.uuid, name: me.name, reason: String(reason || '').slice(0, 120), at: Date.now(), ip: (await ipTag(req)) || '', ipFull, ua: String(req.headers.get('user-agent') || '').slice(0, 120), mc: p.mc || null, app: !!me.app };
+  await store.set(['intrude', String(rec.at).padStart(14, '0') + '_' + me.uuid.slice(0, 8) + '_' + randomToken().slice(0, 6)], rec, 1000 * 60 * 60 * 24 * 90);
+  // Admins sofort im Spiel-Chat warnen (pro Eindringling höchstens alle 10 Minuten)
+  if (await store.get(['intrudeAlert', me.uuid])) return;
+  await store.set(['intrudeAlert', me.uuid], 1, 10 * 60_000);
+  for (const n of adminNames()) {
+    const a = await store.get(['name', n]); if (!a) continue;
+    const box = (await store.get(['inbox', a.uuid])) || [];
+    box.push({ id: randomToken().slice(0, 12), from: 'THHO-Wache', kind: 'msg', arg: `Einbruchsversuch: ${me.name} – ${rec.reason}`.slice(0, 80), at: Date.now() });
+    await store.set(['inbox', a.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+  }
+}
+
 // ---------------- Routen ----------------
 async function handle(req) {
   const url = new URL(req.url);
@@ -244,6 +264,7 @@ async function handle(req) {
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
     if ('crystals' in b) { const n = Math.floor(Number(b.crystals)); if (n >= 0 && n <= 1e9) cur.crystals = n; } // nur Anzeige in der Handy-App
+    if (Array.isArray(b.owned)) cur.owned = b.owned.filter(x => typeof x === 'string' && /^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(x)).slice(0, 600); // Shop in der Handy-App
     if ('version' in b) cur.mc = typeof b.version === 'string' ? b.version.slice(0, 24) : null;
     if (b.look && typeof b.look === 'object') {
       const cols = (Array.isArray(b.look.colors) ? b.look.colors : []).filter(c => HEX.test(c)).slice(0, 8);
@@ -684,7 +705,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const admins = String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     const isAdmin = admins.includes(String(me.name).toLowerCase());
     if (p === '/admin/me') return json({ admin: isAdmin });
-    if (!isAdmin) return fail('Kein Admin', 403);
+    if (!isAdmin) { await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403); }
+    if (p === '/admin/intrusions') return json({ list: (await store.list(['intrude'], 200)).reverse() });
     if (p === '/admin/online') {
       // Admins sehen auch Spieler, die sich auf „Unsichtbar“ gestellt haben
       const all = (await allPlayers(store)).filter(v => v.seen && Date.now() - v.seen < 150_000);
@@ -760,6 +782,12 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     }
     return fail('Unbekannte Admin-Aktion', 404);
   }
+  // Honeypot-Meldung vom Client (Admin-Menü ohne Rechte geöffnet, falsches Admin-Passwort …). Antwortet immer gleich.
+  if (p === '/honeypot' && req.method === 'POST') {
+    const me = await who(req);
+    if (me) await logIntrusion(store, req, me, String((await body(req)).reason || 'Falle ausgelöst'));
+    return json({ ok: true });
+  }
   // ---------------- Handy-App ----------------
   // Kopplung: Der Launcher (angemeldet) holt einen 6-stelligen Code, die App tauscht ihn gegen ein eigenes Token.
   if (p === '/pair/new' && req.method === 'POST') {
@@ -793,7 +821,9 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const v = (await store.get(['p', me.uuid])) || {};
     const bo = await store.get(['appbonus', me.uuid]);
     const today = new Date().toISOString().slice(0, 10);
-    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    const pending = box.filter(x => x.kind === 'buy').map(x => x.arg);
+    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, owned: Array.isArray(v.owned) ? v.owned : null, pending, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
   }
   // App-Bonus: einmal am Tag Kristalle fürs Öffnen der App (kommt über den Posteingang in Launcher/Spiel an)
   if (p === '/bonus' && req.method === 'POST') {
@@ -810,6 +840,32 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'crystals', arg: amount, at: Date.now() });
     await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
     return json({ ok: true, amount, streak });
+  }
+  // Shop in der Handy-App: Kauf wird vorgemerkt und beim nächsten Spielstart im Spiel bezahlt (dort liegen die Kristalle)
+  if (p === '/shop/buy' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const b = await body(req);
+    const id = String(b.id || '');
+    if (!/^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(id)) return fail('Unbekannter Artikel');
+    const v = (await store.get(['p', me.uuid])) || {};
+    if (Array.isArray(v.owned) && v.owned.includes(id)) return fail('Hast du schon');
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    const buys = box.filter(x => x.kind === 'buy');
+    if (buys.some(x => x.arg === id)) return json({ ok: true, pending: true });
+    if (buys.length >= 10) return fail('Zu viele offene Käufe – starte erst das Spiel');
+    box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'buy', arg: id, at: Date.now() });
+    await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+    return json({ ok: true, pending: true });
+  }
+  // Offenen Kauf aus der App wieder zurücknehmen
+  if (p === '/shop/cancel' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const b = await body(req);
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    await store.set(['inbox', me.uuid], box.filter(x => !(x.kind === 'buy' && x.arg === b.id)), 1000 * 60 * 60 * 24 * 7);
+    return json({ ok: true });
   }
   // Aktuelle Ansage nur lesen (ohne den Posteingang zu leeren)
   if (p === '/announce/current') {
