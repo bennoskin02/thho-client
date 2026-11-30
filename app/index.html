@@ -71,6 +71,16 @@
     </div>
   </section>
 
+  <!-- Shop -->
+  <section class="screen" id="s-shop" hidden>
+    <header class="ph shophdr"><h2>Shop</h2><span class="gem"><i class="gemi"></i><span id="shopGems">–</span></span></header>
+    <div class="chips" id="shopCats">
+      <button data-cat="special" class="a">Special</button><button data-cat="emote">Emotes</button><button data-cat="cape">Capes</button><button data-cat="cosm">Kosmetik</button><button data-cat="name">Namen</button><button data-cat="mine">Meine</button>
+    </div>
+    <div class="card muted small" id="shopNote">Bezahlt wird mit deinen Kristallen im Spiel. Der Kauf kommt beim nächsten Spielstart an.</div>
+    <div class="shopgrid" id="shopGrid"></div>
+  </section>
+
   <!-- Freunde -->
   <section class="screen" id="s-friends" hidden>
     <header class="ph"><h2>Freunde</h2></header>
@@ -105,7 +115,7 @@
     </div>
     <h3 class="sect">App aufs Handy</h3>
     <div class="card muted small" id="installHint"></div>
-    <div class="card muted small">Kristalle aus dem App-Bonus kommen beim nächsten Spielstart an. Kaufen und Anziehen geht im Launcher und im Spiel.</div>
+    <div class="card muted small">Kristalle aus dem App-Bonus und Käufe aus dem App-Shop kommen beim nächsten Spielstart an. Anziehen geht im Launcher und im Spiel.</div>
     <button class="btn ghost full" id="logoutBtn">Abmelden</button>
   </section>
 
@@ -125,6 +135,7 @@
 
   <nav class="nav" id="nav" hidden>
     <button data-go="home" class="a"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Start</button>
+    <button data-go="shop"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z"/><path d="M8.5 7V6a3.5 3.5 0 0 1 7 0v1"/></svg>Shop</button>
     <button data-go="friends"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/></svg>Freunde<i class="nbadge" id="unreadBadge" hidden></i></button>
     <button data-go="admin" id="navAdmin" hidden><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z"/></svg>Admin</button>
     <button data-go="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profil</button>
