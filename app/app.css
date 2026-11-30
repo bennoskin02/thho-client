@@ -122,3 +122,21 @@ html[data-look="schwarz"] .av { border-radius: 50%; }
 .nbadge { position: absolute; top: 4px; left: 50%; margin-left: 6px; width: 9px; height: 9px; border-radius: 50%; background: #ef4444; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 88px); max-width: calc(100% - 32px); padding: 11px 16px; border-radius: 12px;
   background: var(--text); color: var(--bg); font-size: 13px; font-weight: 500; z-index: 30; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+
+/* Shop */
+.shophdr { display: flex; align-items: center; }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 12px; padding: 0 16px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; padding: 8px 13px; border-radius: 99px; background: var(--chip); font-size: 13px; font-weight: 500; color: var(--muted); }
+.chips button.a { background: var(--a); color: var(--on-a); font-weight: 600; }
+.shopgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sitem { background: var(--card); border: var(--card-b); border-radius: var(--r); padding: 10px; box-shadow: var(--card-sh); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sitem .pic { height: 84px; border-radius: calc(var(--r) - 6px); background: var(--chip); display: grid; place-items: center; font-size: 30px; font-weight: 700; overflow: hidden; }
+.sitem .pic .nm { font-size: 17px; font-weight: 700; padding: 0 6px; text-align: center; word-break: break-all; }
+.sitem .pic svg { width: 46px; height: 54px; stroke: none; }
+.sitem b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sitem small { font-size: 11px; color: var(--muted); margin-top: -6px; }
+.sitem .btn { padding: 8px 10px; font-size: 12px; }
+.sitem .btn.own { background: var(--a-soft); color: var(--a); }
+.sitem .btn.wait { background: var(--chip); color: var(--text); }
+.empty { grid-column: span 2; text-align: center; color: var(--muted); padding: 30px 0; }
