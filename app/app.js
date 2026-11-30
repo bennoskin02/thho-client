@@ -64,10 +64,83 @@
     if (name === 'friends') loadFriends();
     if (name === 'profile') renderProfile();
     if (name === 'admin') loadAdmin();
+    if (name === 'shop') loadShop();
   }
   document.addEventListener('click', function (e) {
     var g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
     var l = e.target.closest('#looks [data-look]'); if (l) setLook(l.dataset.look);
+  });
+
+  // ---------- Shop ----------
+  // Katalog kommt von der Website (gleich wie Launcher und Spiel). Bezahlt wird im Spiel, weil dort die Kristalle liegen.
+  var CAT = null, shopCat = 'special';
+  var SLOT = { hat: 'Kopf', face: 'Gesicht', back: 'Flügel', aura: 'Aura', shield: 'Schild', glint: 'Glanz' };
+  function hue(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360; return h; }
+  function loadShop() {
+    var cat = CAT ? Promise.resolve(CAT) : fetch('catalog.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (c) { CAT = c; return c; });
+    cat.then(function () { renderShop(); return loadSelf(); }).catch(function () { $('#shopGrid').innerHTML = '<div class="empty">Shop gerade nicht erreichbar.</div>'; });
+  }
+  function owned(id) { return !!(S.me && S.me.owned && S.me.owned.indexOf(id) >= 0); }
+  function pending(id) { return !!(S.me && S.me.pending && S.me.pending.indexOf(id) >= 0); }
+  function inCat(it) {
+    if (shopCat === 'special') return it.kind === 'Emote' && it.special;
+    if (shopCat === 'emote') return it.kind === 'Emote' && !it.special;
+    if (shopCat === 'cape') return it.kind === 'Cape';
+    if (shopCat === 'cosm') return it.kind === 'Kosmetik';
+    if (shopCat === 'name') return it.kind === 'Namensfarbe';
+    return owned(it.id) || pending(it.id);
+  }
+  function pic(it) {
+    if (it.kind === 'Namensfarbe') {
+      var st = it.color2 ? 'background:linear-gradient(90deg,' + it.color + ',' + it.color2 + ');-webkit-background-clip:text;background-clip:text;color:transparent' : 'color:' + it.color;
+      return '<span class="nm" style="' + st + '">' + esc(S.me ? S.me.name : it.name) + '</span>';
+    }
+    if (it.kind === 'Cape') return '<svg viewBox="0 0 10 16"><path d="M1 0h8v16H1z" fill="hsl(' + hue(it.id) + ' 55% 45%)"/><path d="M1 0h8v2H1z" fill="hsl(' + hue(it.id) + ' 55% 30%)"/></svg>';
+    if (it.kind === 'Kosmetik') return '<span style="font-size:13px;color:hsl(' + hue(it.id) + ' 70% 60%)">' + esc(SLOT[it.slot] || 'Kosmetik') + '</span>';
+    return esc(it.icon || '?');
+  }
+  function renderShop() {
+    if (!CAT) return;
+    $('#shopGems').textContent = S.me && S.me.crystals != null ? S.me.crystals.toLocaleString('de-DE') : '–';
+    $$('#shopCats button').forEach(function (b) { b.classList.toggle('a', b.dataset.cat === shopCat); });
+    var list = CAT.filter(inCat);
+    if (!list.length) {
+      var msg = shopCat === 'mine' ? (S.me && S.me.owned ? 'Du hast noch nichts gekauft.' : 'Starte einmal den Launcher, dann siehst du hier deine Sachen.') : 'Hier gibt es noch nichts.';
+      $('#shopGrid').innerHTML = '<div class="empty">' + msg + '</div>';
+      return;
+    }
+    $('#shopGrid').innerHTML = list.map(function (it) {
+      var btn = owned(it.id) ? '<button class="btn own" disabled>Gekauft</button>'
+        : pending(it.id) ? '<button class="btn wait" data-cancel="' + esc(it.id) + '">Unterwegs · zurück</button>'
+        : '<button class="btn" data-buy="' + esc(it.id) + '">' + it.price.toLocaleString('de-DE') + ' <i class="gemi"></i></button>';
+      var sub = it.kind === 'Emote' ? (it.special ? 'Special-Emote' : it.walk ? 'Lauf-Emote' : 'Emote') : it.kind === 'Kosmetik' ? (SLOT[it.slot] || 'Kosmetik') : it.kind;
+      return '<div class="sitem"><div class="pic">' + pic(it) + '</div><b>' + esc(it.name) + '</b><small>' + esc(sub) + '</small>' + btn + '</div>';
+    }).join('');
+  }
+  $('#shopCats').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; shopCat = b.dataset.cat; renderShop(); });
+  $('#shopGrid').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-buy]'), c = e.target.closest('[data-cancel]');
+    if (b) {
+      var it = CAT.filter(function (x) { return x.id === b.dataset.buy; })[0];
+      if (!it) return;
+      if (S.me && S.me.crystals != null && S.me.crystals < it.price) { toast('Nicht genug Kristalle'); return; }
+      if (!confirm(it.name + ' für ' + it.price + ' Kristalle kaufen?\nDer Kauf kommt beim nächsten Spielstart an.')) return;
+      b.disabled = true;
+      api('/shop/buy', { id: it.id }).then(function () {
+        S.me.pending = (S.me.pending || []).concat([it.id]);
+        toast('Gekauft – kommt beim nächsten Spielstart an');
+        renderShop();
+      }).catch(function (er) { b.disabled = false; toast((er && er.message) || 'Ging nicht'); });
+    }
+    if (c) {
+      var id = c.dataset.cancel;
+      c.disabled = true;
+      api('/shop/cancel', { id: id }).then(function () {
+        S.me.pending = (S.me.pending || []).filter(function (x) { return x !== id; });
+        toast('Kauf zurückgenommen');
+        renderShop();
+      }).catch(function () { c.disabled = false; });
+    }
   });
 
   // ---------- Verbinden ----------
@@ -108,6 +181,7 @@
       $('#hello').textContent = 'Hey ' + me.name;
       $('#meHead').src = head(me.uuid, 84);
       $('#gems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
+      if (current === 'shop') renderShop();
       renderBonus();
       var st = me.stats || {};
       $('#stToday').textContent = hours(st.today); $('#stWeek').textContent = hours(st.week); $('#stTotal').textContent = hours(st.total);
