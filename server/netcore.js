@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 23;
+const VERSION = 24;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -149,6 +149,23 @@ const MOJANG_PROFILE_KEYS = [
 ];
 const TEST_KEYS = env('THHO_TEST_KEYS') ? JSON.parse(env('THHO_TEST_KEYS')) : null; // nur für lokale Tests
 const b64bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// Köder-Login ("Fallen-Login"): sieht aus wie ein echter Admin-Login, ist aber eine Falle.
+// Niemand Ehrliches landet hier. Das eingegebene Passwort wird NIE gespeichert – nur Zeit, IP und E-Mail.
+function trapPage(msg) {
+  return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin-Login</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#e6e8eb;font-family:system-ui,Segoe UI,sans-serif}
+.box{width:330px;padding:30px;background:#171a21;border:1px solid #262b36;border-radius:14px}
+h1{font-size:19px;margin:0 0 4px}.sub{color:#9aa0ab;font-size:13px;margin:0 0 20px}
+label{display:block;font-size:12px;color:#9aa0ab;margin:14px 0 5px}
+input{width:100%;padding:11px;border:1px solid #2b3240;border-radius:9px;background:#0f1115;color:#e6e8eb;font-size:14px}
+button{width:100%;margin-top:20px;padding:12px;border:0;border-radius:9px;background:#3b82f6;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
+.err{color:#f87171;font-size:13px;margin:12px 0 0;min-height:17px;text-align:center}</style></head>
+<body><form class="box" method="post" autocomplete="off"><h1>Admin-Bereich</h1><div class="sub">Bitte melden Sie sich an.</div>
+<label>E-Mail</label><input type="email" name="email" required>
+<label>Passwort</label><input type="password" name="password" required>
+<button type="submit">Anmelden</button><div class="err">${msg || ''}</div></form></body></html>`;
+}
+
 async function rsaVerify(keyB64, hash, sigB64, data) {
   try {
     const key = await crypto.subtle.importKey('spki', b64bytes(keyB64), { name: 'RSASSA-PKCS1-v1_5', hash }, false, ['verify']);
@@ -284,6 +301,9 @@ async function handle(req) {
     const tag = await ipTag(req);
     if (tag) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
+    // Start-Knopf: echte IP mit Name und Uhrzeit für den Admin-Bereich merken (60 Tage)
+    { const ip = clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
+      if (ip) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, ip, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 1000 * 60 * 60 * 24 * 60); } }
     let until = 0, reason = '', by = '';
     const ban = await store.get(['ban', me.uuid]);
     if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
@@ -770,6 +790,15 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       const all = await store.list(['ban']);
       return json({ bans: all.filter(v => v && v.until > now).map(v => ({ uuid: v.uuid || '', name: v.name || '', until: v.until, reason: v.reason || '', by: v.by || '' })).sort((a, b) => b.until - a.until).slice(0, 200) });
     }
+    if (p === '/admin/webtraps') {
+      const all = (await store.list(['webtrap'], 300)).filter(Boolean);
+      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ at: v.at, ip: v.ip || '', email: v.email || '', pw: !!v.pw, path: v.path || '', ua: v.ua || '' })) });
+    }
+    if (p === '/admin/ips') {
+      const all = (await store.list(['iplog'], 1000)).filter(v => v && v.ip);
+      const per = {}; for (const v of all) per[v.ip] = (per[v.ip] || 0) + 1;
+      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ uuid: v.uuid, name: v.name, ip: v.ip, at: v.at, first: v.first || v.at, starts: v.starts || 1, shared: per[v.ip] - 1 })) });
+    }
     if (p === '/admin/announce' && req.method === 'POST') {
       const b = await body(req);
       const text = String(b.text || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 200);
@@ -781,6 +810,25 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       return json({ ok: true, id: rec.id });
     }
     return fail('Unbekannte Admin-Aktion', 404);
+  }
+  // Köder-Login: jede dieser Adressen zeigt einen echt aussehenden Admin-Login, der nichts freischaltet.
+  // Wer hier etwas eingibt, versucht einzubrechen: Zeit, IP und E-Mail werden notiert, Admins werden gewarnt.
+  // Das eingegebene Passwort wird bewusst NICHT gespeichert.
+  if (['/admin', '/login', '/administrator', '/wp-login.php', '/wp-admin'].includes(p)) {
+    if (req.method === 'POST') {
+      let email = '', hadPw = false;
+      try { const fo = new URLSearchParams((await req.text()).slice(0, 4000)); email = (fo.get('email') || fo.get('user') || fo.get('username') || '').slice(0, 120); hadPw = !!(fo.get('password') || fo.get('pass') || fo.get('pwd')); } catch {}
+      const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
+      const rec = { at: Date.now(), ip: ipFull, email, pw: hadPw, path: p, ua: String(req.headers.get('user-agent') || '').slice(0, 160) };
+      await store.set(['webtrap', String(rec.at).padStart(14, '0') + '_' + randomToken().slice(0, 6)], rec, 1000 * 60 * 60 * 24 * 90);
+      const alertKey = 'wt_' + (ipFull || 'x');
+      if (!(await store.get(['webtrapAlert', alertKey]))) {
+        await store.set(['webtrapAlert', alertKey], 1, 10 * 60_000);
+        for (const n of adminNames()) { const a = await store.get(['name', n]); if (!a) continue; const box = (await store.get(['inbox', a.uuid])) || []; box.push({ id: randomToken().slice(0, 12), from: 'THHO-Wache', kind: 'msg', arg: `Fallen-Login versucht: ${ipFull || '?'}`.slice(0, 80), at: Date.now() }); await store.set(['inbox', a.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7); }
+      }
+      return new Response(trapPage('Falsche Zugangsdaten.'), { status: 401, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    return new Response(trapPage(''), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
   // Honeypot-Meldung vom Client (Admin-Menü ohne Rechte geöffnet, falsches Admin-Passwort …). Antwortet immer gleich.
   if (p === '/honeypot' && req.method === 'POST') {
