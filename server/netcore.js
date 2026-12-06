@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 20;
+const VERSION = 24;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -84,7 +84,7 @@ const randomToken = () => [...crypto.getRandomValues(new Uint8Array(24))].map(b 
 async function body(req) { try { const t = await req.text(); return t.length > 8000 ? {} : JSON.parse(t || '{}'); } catch { return {}; } }
 async function sha256hex(t) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 function clientIp(req) { const h = req.headers; return (h.get('cf-connecting-ip') || h.get('x-forwarded-for') || h.get('x-real-ip') || '').split(',')[0].trim(); }
-/** IP als kurzes Kürzel (Hash) – nur zum Erkennen von Bann-Umgehung, die echte IP wird nie gespeichert. */
+/** IP als kurzes Kürzel (Hash) – zum Erkennen von Bann-Umgehung. Die echte IP wird nur bei Einbruchsversuchen gespeichert (logIntrusion). */
 async function ipTag(req) { const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
 
 async function who(req) {
@@ -149,6 +149,23 @@ const MOJANG_PROFILE_KEYS = [
 ];
 const TEST_KEYS = env('THHO_TEST_KEYS') ? JSON.parse(env('THHO_TEST_KEYS')) : null; // nur für lokale Tests
 const b64bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// Köder-Login ("Fallen-Login"): sieht aus wie ein echter Admin-Login, ist aber eine Falle.
+// Niemand Ehrliches landet hier. Das eingegebene Passwort wird NIE gespeichert – nur Zeit, IP und E-Mail.
+function trapPage(msg) {
+  return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin-Login</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#e6e8eb;font-family:system-ui,Segoe UI,sans-serif}
+.box{width:330px;padding:30px;background:#171a21;border:1px solid #262b36;border-radius:14px}
+h1{font-size:19px;margin:0 0 4px}.sub{color:#9aa0ab;font-size:13px;margin:0 0 20px}
+label{display:block;font-size:12px;color:#9aa0ab;margin:14px 0 5px}
+input{width:100%;padding:11px;border:1px solid #2b3240;border-radius:9px;background:#0f1115;color:#e6e8eb;font-size:14px}
+button{width:100%;margin-top:20px;padding:12px;border:0;border-radius:9px;background:#3b82f6;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
+.err{color:#f87171;font-size:13px;margin:12px 0 0;min-height:17px;text-align:center}</style></head>
+<body><form class="box" method="post" autocomplete="off"><h1>Admin-Bereich</h1><div class="sub">Bitte melden Sie sich an.</div>
+<label>E-Mail</label><input type="email" name="email" required>
+<label>Passwort</label><input type="password" name="password" required>
+<button type="submit">Anmelden</button><div class="err">${msg || ''}</div></form></body></html>`;
+}
+
 async function rsaVerify(keyB64, hash, sigB64, data) {
   try {
     const key = await crypto.subtle.importKey('spki', b64bytes(keyB64), { name: 'RSASSA-PKCS1-v1_5', hash }, false, ['verify']);
@@ -182,6 +199,26 @@ async function verifyCertAuth(b) {
   let tx; try { tx = JSON.parse(new TextDecoder().decode(b64bytes(t.value))); } catch { return { why: 'textures-json' }; }
   if (String(tx.profileId || '').toLowerCase() !== uuid || !/^[A-Za-z0-9_]{1,16}$/.test(tx.profileName || '')) return { why: 'textures-profil' };
   return { prof: { id: uuid, name: tx.profileName } };
+}
+
+// ---------------- Honeypot: Wer versucht, an Admin-Funktionen zu kommen? ----------------
+const adminNames = () => String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+async function logIntrusion(store, req, me, reason) {
+  if (!me || adminNames().includes(String(me.name).toLowerCase())) return;
+  const p = (await store.get(['p', me.uuid])) || {};
+  // Nur bei Einbruchsversuchen wird die echte IP gespeichert (Beweis für eine Anzeige, 90 Tage) – bei normalen Spielern nie.
+  const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
+  const rec = { uuid: me.uuid, name: me.name, reason: String(reason || '').slice(0, 120), at: Date.now(), ip: (await ipTag(req)) || '', ipFull, ua: String(req.headers.get('user-agent') || '').slice(0, 120), mc: p.mc || null, app: !!me.app };
+  await store.set(['intrude', String(rec.at).padStart(14, '0') + '_' + me.uuid.slice(0, 8) + '_' + randomToken().slice(0, 6)], rec, 1000 * 60 * 60 * 24 * 90);
+  // Admins sofort im Spiel-Chat warnen (pro Eindringling höchstens alle 10 Minuten)
+  if (await store.get(['intrudeAlert', me.uuid])) return;
+  await store.set(['intrudeAlert', me.uuid], 1, 10 * 60_000);
+  for (const n of adminNames()) {
+    const a = await store.get(['name', n]); if (!a) continue;
+    const box = (await store.get(['inbox', a.uuid])) || [];
+    box.push({ id: randomToken().slice(0, 12), from: 'THHO-Wache', kind: 'msg', arg: `Einbruchsversuch: ${me.name} – ${rec.reason}`.slice(0, 80), at: Date.now() });
+    await store.set(['inbox', a.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+  }
 }
 
 // ---------------- Routen ----------------
@@ -244,6 +281,7 @@ async function handle(req) {
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
     if ('crystals' in b) { const n = Math.floor(Number(b.crystals)); if (n >= 0 && n <= 1e9) cur.crystals = n; } // nur Anzeige in der Handy-App
+    if (Array.isArray(b.owned)) cur.owned = b.owned.filter(x => typeof x === 'string' && /^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(x)).slice(0, 600); // Shop in der Handy-App
     if ('version' in b) cur.mc = typeof b.version === 'string' ? b.version.slice(0, 24) : null;
     if (b.look && typeof b.look === 'object') {
       const cols = (Array.isArray(b.look.colors) ? b.look.colors : []).filter(c => HEX.test(c)).slice(0, 8);
@@ -263,11 +301,14 @@ async function handle(req) {
     const tag = await ipTag(req);
     if (tag) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
-    let until = 0, reason = '';
+    // Start-Knopf: echte IP mit Name und Uhrzeit für den Admin-Bereich merken (60 Tage)
+    { const ip = clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
+      if (ip) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, ip, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 1000 * 60 * 60 * 24 * 60); } }
+    let until = 0, reason = '', by = '';
     const ban = await store.get(['ban', me.uuid]);
-    if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; }
-    if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; } }
-    return json({ banned: until > now, until, reason });
+    if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
+    if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; by = 'Bann-Umgehung'; } }
+    return json({ banned: until > now, until, reason, by });
   }
 
   // Abfrage für Spieler in der Nähe: { ids: [uuid ohne Striche, …] }
@@ -684,7 +725,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const admins = String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     const isAdmin = admins.includes(String(me.name).toLowerCase());
     if (p === '/admin/me') return json({ admin: isAdmin });
-    if (!isAdmin) return fail('Kein Admin', 403);
+    if (!isAdmin) { await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403); }
+    if (p === '/admin/intrusions') return json({ list: (await store.list(['intrude'], 200)).reverse() });
     if (p === '/admin/online') {
       // Admins sehen auch Spieler, die sich auf „Unsichtbar“ gestellt haben
       const all = (await allPlayers(store)).filter(v => v.seen && Date.now() - v.seen < 150_000);
@@ -730,7 +772,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       if (ipTagV) await store.set(['banip', ipTagV], { until, uuid: to, reason }, until - Date.now());
       // Falls gerade online: Spiel sofort schließen.
       const box = (await store.get(['inbox', to])) || [];
-      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'close', arg: 'Gebannt: ' + reason, at: Date.now() });
+      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'ban', arg: until + '|' + reason, at: Date.now() });
+      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'close', arg: 'Gebannt: ' + reason, at: Date.now() }); // für ältere Clients
       await store.set(['inbox', to], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
       return json({ ok: true, until });
     }
@@ -747,6 +790,15 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       const all = await store.list(['ban']);
       return json({ bans: all.filter(v => v && v.until > now).map(v => ({ uuid: v.uuid || '', name: v.name || '', until: v.until, reason: v.reason || '', by: v.by || '' })).sort((a, b) => b.until - a.until).slice(0, 200) });
     }
+    if (p === '/admin/webtraps') {
+      const all = (await store.list(['webtrap'], 300)).filter(Boolean);
+      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ at: v.at, ip: v.ip || '', email: v.email || '', pw: !!v.pw, path: v.path || '', ua: v.ua || '' })) });
+    }
+    if (p === '/admin/ips') {
+      const all = (await store.list(['iplog'], 1000)).filter(v => v && v.ip);
+      const per = {}; for (const v of all) per[v.ip] = (per[v.ip] || 0) + 1;
+      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ uuid: v.uuid, name: v.name, ip: v.ip, at: v.at, first: v.first || v.at, starts: v.starts || 1, shared: per[v.ip] - 1 })) });
+    }
     if (p === '/admin/announce' && req.method === 'POST') {
       const b = await body(req);
       const text = String(b.text || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 200);
@@ -758,6 +810,31 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       return json({ ok: true, id: rec.id });
     }
     return fail('Unbekannte Admin-Aktion', 404);
+  }
+  // Köder-Login: jede dieser Adressen zeigt einen echt aussehenden Admin-Login, der nichts freischaltet.
+  // Wer hier etwas eingibt, versucht einzubrechen: Zeit, IP und E-Mail werden notiert, Admins werden gewarnt.
+  // Das eingegebene Passwort wird bewusst NICHT gespeichert.
+  if (['/admin', '/login', '/administrator', '/wp-login.php', '/wp-admin'].includes(p)) {
+    if (req.method === 'POST') {
+      let email = '', hadPw = false;
+      try { const fo = new URLSearchParams((await req.text()).slice(0, 4000)); email = (fo.get('email') || fo.get('user') || fo.get('username') || '').slice(0, 120); hadPw = !!(fo.get('password') || fo.get('pass') || fo.get('pwd')); } catch {}
+      const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
+      const rec = { at: Date.now(), ip: ipFull, email, pw: hadPw, path: p, ua: String(req.headers.get('user-agent') || '').slice(0, 160) };
+      await store.set(['webtrap', String(rec.at).padStart(14, '0') + '_' + randomToken().slice(0, 6)], rec, 1000 * 60 * 60 * 24 * 90);
+      const alertKey = 'wt_' + (ipFull || 'x');
+      if (!(await store.get(['webtrapAlert', alertKey]))) {
+        await store.set(['webtrapAlert', alertKey], 1, 10 * 60_000);
+        for (const n of adminNames()) { const a = await store.get(['name', n]); if (!a) continue; const box = (await store.get(['inbox', a.uuid])) || []; box.push({ id: randomToken().slice(0, 12), from: 'THHO-Wache', kind: 'msg', arg: `Fallen-Login versucht: ${ipFull || '?'}`.slice(0, 80), at: Date.now() }); await store.set(['inbox', a.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7); }
+      }
+      return new Response(trapPage('Falsche Zugangsdaten.'), { status: 401, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    return new Response(trapPage(''), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  }
+  // Honeypot-Meldung vom Client (Admin-Menü ohne Rechte geöffnet, falsches Admin-Passwort …). Antwortet immer gleich.
+  if (p === '/honeypot' && req.method === 'POST') {
+    const me = await who(req);
+    if (me) await logIntrusion(store, req, me, String((await body(req)).reason || 'Falle ausgelöst'));
+    return json({ ok: true });
   }
   // ---------------- Handy-App ----------------
   // Kopplung: Der Launcher (angemeldet) holt einen 6-stelligen Code, die App tauscht ihn gegen ein eigenes Token.
@@ -792,7 +869,9 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const v = (await store.get(['p', me.uuid])) || {};
     const bo = await store.get(['appbonus', me.uuid]);
     const today = new Date().toISOString().slice(0, 10);
-    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    const pending = box.filter(x => x.kind === 'buy').map(x => x.arg);
+    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, owned: Array.isArray(v.owned) ? v.owned : null, pending, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
   }
   // App-Bonus: einmal am Tag Kristalle fürs Öffnen der App (kommt über den Posteingang in Launcher/Spiel an)
   if (p === '/bonus' && req.method === 'POST') {
@@ -809,6 +888,32 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'crystals', arg: amount, at: Date.now() });
     await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
     return json({ ok: true, amount, streak });
+  }
+  // Shop in der Handy-App: Kauf wird vorgemerkt und beim nächsten Spielstart im Spiel bezahlt (dort liegen die Kristalle)
+  if (p === '/shop/buy' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const b = await body(req);
+    const id = String(b.id || '');
+    if (!/^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(id)) return fail('Unbekannter Artikel');
+    const v = (await store.get(['p', me.uuid])) || {};
+    if (Array.isArray(v.owned) && v.owned.includes(id)) return fail('Hast du schon');
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    const buys = box.filter(x => x.kind === 'buy');
+    if (buys.some(x => x.arg === id)) return json({ ok: true, pending: true });
+    if (buys.length >= 10) return fail('Zu viele offene Käufe – starte erst das Spiel');
+    box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'buy', arg: id, at: Date.now() });
+    await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+    return json({ ok: true, pending: true });
+  }
+  // Offenen Kauf aus der App wieder zurücknehmen
+  if (p === '/shop/cancel' && req.method === 'POST') {
+    const me = await who(req);
+    if (!me) return fail('Bitte neu anmelden', 401);
+    const b = await body(req);
+    const box = (await store.get(['inbox', me.uuid])) || [];
+    await store.set(['inbox', me.uuid], box.filter(x => !(x.kind === 'buy' && x.arg === b.id)), 1000 * 60 * 60 * 24 * 7);
+    return json({ ok: true });
   }
   // Aktuelle Ansage nur lesen (ohne den Posteingang zu leeren)
   if (p === '/announce/current') {
