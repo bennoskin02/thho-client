@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 24;
+const VERSION = 26;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -809,6 +809,20 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       await store.set(['announce'], rec, secs * 1000);
       return json({ ok: true, id: rec.id });
     }
+    if (p === '/admin/event' && req.method === 'POST') {
+      const b = await body(req);
+      const clean = (v, n) => String(v || '').replace(/[<>\u00a7]/g, '').trim().slice(0, n);
+      const name = clean(b.name, 40); if (!name) return fail('Das Event braucht einen Namen');
+      const type = ['motto', 'doppel', 'wettbewerb'].includes(b.type) ? b.type : 'motto';
+      const days = Math.max(1, Math.min(60, Math.floor(Number(b.days)) || 7));
+      const accent = /^#[0-9a-fA-F]{6}$/.test(b.accent || '') ? b.accent : '#f59e0b';
+      const items = (Array.isArray(b.items) ? b.items : []).filter(x => x && /^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(x.id || '') && Number(x.price) >= 0).slice(0, 60)
+        .map(x => ({ id: x.id, name: clean(x.name, 40), kind: clean(x.kind, 16), price: Math.max(0, Math.min(1e7, Math.floor(Number(x.price)))) }));
+      const rec = { id: randomToken().slice(0, 12), name, type, accent, banner: clean(b.banner, 160), items, by: me.name, at: Date.now(), until: Date.now() + days * 86400000 };
+      await store.set(['event'], rec, days * 86400000);
+      return json({ ok: true, event: rec });
+    }
+    if (p === '/admin/event/stop' && req.method === 'POST') { await store.set(['event'], { until: 0 }, 1000); return json({ ok: true }); }
     return fail('Unbekannte Admin-Aktion', 404);
   }
   // Köder-Login: jede dieser Adressen zeigt einen echt aussehenden Admin-Login, der nichts freischaltet.
@@ -914,6 +928,39 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const box = (await store.get(['inbox', me.uuid])) || [];
     await store.set(['inbox', me.uuid], box.filter(x => !(x.kind === 'buy' && x.arg === b.id)), 1000 * 60 * 60 * 24 * 7);
     return json({ ok: true });
+  }
+  // ---------- Freunde einladen: beide bekommen Kristalle ----------
+  // Kristalle liegen beim Client; der Server ist nur die vertrauenswürdige Buchführung.
+  if (p === '/invite/me' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    const code = 'THHO-' + me.uuid.replace(/-/g, '').slice(0, 6).toUpperCase();
+    await store.set(['invowner', code], me.uuid);
+    return json({ code, invited: (await store.get(['invcount', me.uuid])) || 0, collectable: (await store.get(['invpending', me.uuid])) || 0, used: !!(await store.get(['invitedBy', me.uuid])), inviteeReward: 300, inviterReward: 500 });
+  }
+  if (p === '/invite/redeem' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    if (await store.get(['invitedBy', me.uuid])) return fail('Du hast schon einen Einladungs-Code benutzt.');
+    const code = String((await body(req)).code || '').trim().toUpperCase();
+    if (!/^THHO-[A-Z0-9]{6}$/.test(code)) return fail('Das ist kein gültiger Code.');
+    const owner = await store.get(['invowner', code]);
+    if (!owner) return fail('Diesen Code gibt es nicht.', 404);
+    if (owner === me.uuid) return fail('Deinen eigenen Code kannst du nicht benutzen.');
+    await store.set(['invitedBy', me.uuid], owner);
+    await store.set(['invcount', owner], ((await store.get(['invcount', owner])) || 0) + 1);
+    await store.set(['invpending', owner], ((await store.get(['invpending', owner])) || 0) + 500);
+    return json({ ok: true, reward: 300 });
+  }
+  if (p === '/invite/collect' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    const n = (await store.get(['invpending', me.uuid])) || 0;
+    if (n > 0) await store.set(['invpending', me.uuid], 0);
+    return json({ crystals: n });
+  }
+  // Aktuelles Event (zeitlich begrenzte Aktion) – für alle sichtbar
+  if (p === '/event') {
+    const e = await store.get(['event']);
+    const on = e && e.until > Date.now();
+    return json({ event: on ? { id: e.id, name: e.name, type: e.type, accent: e.accent, banner: e.banner || '', items: e.items || [], until: e.until } : null });
   }
   // Aktuelle Ansage nur lesen (ohne den Posteingang zu leeren)
   if (p === '/announce/current') {
