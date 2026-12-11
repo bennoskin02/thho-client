@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-05T15:12:56.257Z",
+  "updated": "2026-12-11T21:33:01.044Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,12 +11,26 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.21",
-    "tag": "v1.11.21",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.21/THHO-Client-Setup-1.11.21.exe",
-    "size": 164612970,
-    "notes": "**Verbesserungen und Fehlerbehebungen**\n\n- Verbesserungen und Fehlerbehebungen",
-    "date": "2026-12-05T15:12:55.686Z"
+    "version": "1.11.22",
+    "tag": "v1.11.22",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-Setup-1.11.22.exe",
+    "size": 170823866,
+    "notes": "**Glücksrad, Sammel-Album, Events und Englisch**\n\n- Glücksrad und Sammel-Album im Shop – plus Sparziel für dein Wunsch-Item\n- Events mit eigenem Event-Shop, Freunde einladen und gemeinsam Kristalle bekommen\n- Jahresrückblick, Mod-Empfehlungen, Design nach Tageszeit und Launcher auf Englisch",
+    "date": "2026-12-11T21:16:30.487Z",
+    "linux": {
+      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-linux.tar.gz",
+      "size": 193646519
+    },
+    "mac": {
+      "arm64": {
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-mac-arm64.zip",
+        "size": 186496983
+      },
+      "x64": {
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-mac-x64.zip",
+        "size": 191621329
+      }
+    }
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
