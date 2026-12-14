@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-14T20:56:07.931Z",
+  "updated": "2026-12-14T21:13:45.925Z",
   "creators": [
     {
       "code": "BEN",
@@ -77,7 +77,7 @@
     "549203dbc8e94715c0dfe367ba761a4e9987812e13606edb10b64869e0814d3e"
   ],
   "site": {
-    "accent": "#ffffff",
+    "accent": "#e15bb0",
     "style": "schwarz",
     "hero": [
       "Minecraft.",
