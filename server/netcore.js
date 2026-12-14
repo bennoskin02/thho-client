@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 26;
+const VERSION = 29;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -86,6 +86,69 @@ async function sha256hex(t) { return [...new Uint8Array(await crypto.subtle.dige
 function clientIp(req) { const h = req.headers; return (h.get('cf-connecting-ip') || h.get('x-forwarded-for') || h.get('x-real-ip') || '').split(',')[0].trim(); }
 /** IP als kurzes Kürzel (Hash) – zum Erkennen von Bann-Umgehung. Die echte IP wird nur bei Einbruchsversuchen gespeichert (logIntrusion). */
 async function ipTag(req) { const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
+
+// ---------- Einladungen: Belohnung für den Werber erst nach 1 Stunde Spielzeit des Freundes ----------
+const INVITE_REWARD = 75, INVITE_PLAY_MS = 60 * 60 * 1000, INVITE_MONTH_MAX = 10;
+async function inviteSettle(owner) {
+  const store = await db();
+  const wait = (await store.get(['invwait', owner])) || [];
+  if (!wait.length) return;
+  const month = new Date().toISOString().slice(0, 7);
+  const m = (await store.get(['invmonth', owner])) || { month, n: 0 };
+  if (m.month !== month) { m.month = month; m.n = 0; }
+  const keep = [];
+  let add = 0;
+  for (const w of wait) {
+    const pl = await store.get(['p', w.uuid]);
+    const played = (pl && pl.stats && pl.stats.total) || 0;
+    if (played < INVITE_PLAY_MS) { if (Date.now() - w.at < 1000 * 60 * 60 * 24 * 60) keep.push(w); continue; }
+    if (m.n >= INVITE_MONTH_MAX) { keep.push(w); continue; } // nächsten Monat
+    m.n++; add += INVITE_REWARD;
+  }
+  if (add) await store.set(['invpending', owner], ((await store.get(['invpending', owner])) || 0) + add);
+  await store.set(['invmonth', owner], m, 1000 * 60 * 60 * 24 * 40);
+  await store.set(['invwait', owner], keep, 1000 * 60 * 60 * 24 * 60);
+}
+
+// ---------- Handy-App: Benachrichtigungen per Web-Push (kostenlos, ohne fremden Dienst) ----------
+// Der Push selbst ist leer; die App holt die Nachricht danach mit ihrem Token ab (/push/pull).
+// Den VAPID-Schlüssel erzeugt der Server beim ersten Mal selbst und legt ihn im Speicher ab.
+const b64u = u8 => btoa(String.fromCharCode(...new Uint8Array(u8))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const PUSH_HOST = /^https:\/\/([a-z0-9-]+\.)*(googleapis\.com|mozilla\.com|push\.apple\.com|notify\.windows\.com)\//;
+async function vapidKeys() {
+  const store = await db();
+  let k = await store.get(['vapid']);
+  if (!k) {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    k = { priv: await crypto.subtle.exportKey('jwk', kp.privateKey), pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)) };
+    await store.set(['vapid'], k);
+  }
+  return k;
+}
+async function webPush(sub) {
+  try {
+    const k = await vapidKeys(), te = new TextEncoder(), enc = o => b64u(te.encode(JSON.stringify(o)));
+    const head = enc({ typ: 'JWT', alg: 'ES256' }) + '.' + enc({ aud: new URL(sub.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'https://bennoskin02.github.io/thho-client/' });
+    const key = await crypto.subtle.importKey('jwk', { ...k.priv, key_ops: ['sign'] }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, te.encode(head));
+    const r = await fetch(sub.endpoint, { method: 'POST', headers: { Authorization: `vapid t=${head}.${b64u(sig)}, k=${k.pub}`, TTL: '3600', Urgency: 'normal' }, body: '', signal: AbortSignal.timeout(5000) });
+    return r.status;
+  } catch { return 0; }
+}
+// Nachricht für einen Spieler ablegen und seine Handys anstupsen. kind: 'friend' | 'event'
+async function notify(uuid, n) {
+  const store = await db();
+  const subs = (await store.get(['push', uuid])) || [];
+  const want = subs.filter(s => !s.prefs || s.prefs[n.kind] !== false);
+  if (!want.length) return 0;
+  const q = (await store.get(['pushq', uuid])) || [];
+  q.push({ kind: n.kind, title: String(n.title).slice(0, 80), body: String(n.body || '').slice(0, 160), at: Date.now() });
+  await store.set(['pushq', uuid], q.slice(-8), 1000 * 60 * 60 * 24);
+  let keep = subs;
+  for (const s of want) { const st = await webPush(s); if (st === 404 || st === 410) keep = keep.filter(x => x.endpoint !== s.endpoint); }
+  if (keep.length !== subs.length) await store.set(['push', uuid], keep, 1000 * 60 * 60 * 24 * 90);
+  return want.length;
+}
 
 async function who(req) {
   const a = req.headers.get('authorization') || '';
@@ -272,6 +335,7 @@ async function handle(req) {
     if (!me) return fail('Bitte neu anmelden', 401);
     const b = await body(req);
     const cur = (await store.get(['p', me.uuid])) || { cape: null, emote: null, emoteAt: 0 };
+    const cameOnline = !me.app && Date.now() - (cur.seen || 0) > 10 * 60_000; // länger als 10 Min. weg → Freunde benachrichtigen
     if ('cape' in b) { if (!idOk(b.cape)) return fail('Ungültiges Cape'); cur.cape = b.cape; }
     if ('emote' in b) { if (!idOk(b.emote)) return fail('Ungültiges Emote'); cur.emote = b.emote; cur.emoteAt = b.emote ? Date.now() : 0; }
     if ('status' in b) cur.status = ['online', 'ingame', 'away', 'dnd', 'invisible'].includes(b.status) ? b.status : 'online';
@@ -280,6 +344,11 @@ async function handle(req) {
     if (b.privacy && typeof b.privacy === 'object') cur.privacy = { showServer: b.privacy.showServer !== false, showPlaytime: b.privacy.showPlaytime !== false, allowJoin: b.privacy.allowJoin !== false, public: b.privacy.public !== false, live: b.privacy.live !== false };
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
+    if (b.year && typeof b.year === 'object') { // Jahresrückblick – nur zur Anzeige in der Handy-App
+      const y = b.year, n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0)), idx = (v, max) => Number.isInteger(v) && v >= 0 && v < max ? v : -1;
+      cur.year = { y: n(y.y, 3000), total: n(y.total, 1e12), sessions: n(y.sessions, 1e6), activeDays: n(y.activeDays, 366), streak: n(y.streak, 366), topMonth: idx(y.topMonth, 12), topHour: idx(y.topHour, 24), longest: n(y.longest, 1e10),
+        months: Array.isArray(y.months) && y.months.length === 12 ? y.months.map(m => n(m, 1e11)) : null };
+    }
     if ('crystals' in b) { const n = Math.floor(Number(b.crystals)); if (n >= 0 && n <= 1e9) cur.crystals = n; } // nur Anzeige in der Handy-App
     if (Array.isArray(b.owned)) cur.owned = b.owned.filter(x => typeof x === 'string' && /^[a-z]{1,3}_[a-z0-9_]{1,40}$/.test(x)).slice(0, 600); // Shop in der Handy-App
     if ('version' in b) cur.mc = typeof b.version === 'string' ? b.version.slice(0, 24) : null;
@@ -290,6 +359,13 @@ async function handle(req) {
     }
     cur.uuid = me.uuid; cur.name = me.name; cur.seen = Date.now();
     await store.set(['p', me.uuid], cur, 1000 * 60 * 60 * 24 * 60);
+    if (cameOnline && cur.status !== 'invisible') {
+      for (const f of ((await store.get(['fr', me.uuid])) || []).slice(0, 40)) {
+        if (await store.get(['pushon', f, me.uuid])) continue; // höchstens alle 2 Std. pro Freund
+        await store.set(['pushon', f, me.uuid], 1, 2 * 60 * 60_000);
+        await notify(f, { kind: 'friend', title: me.name + ' ist online', body: 'Dein Freund ist gerade in den THHO Client gekommen.' });
+      }
+    }
     await store.set(['name', me.name.toLowerCase()], { uuid: me.uuid, name: me.name });
     return json({ ok: true });
   }
@@ -349,7 +425,7 @@ async function handle(req) {
     if (!me) return fail('Bitte neu anmelden', 401);
     if (p === '/cape/new') {
       const { size } = await body(req);
-      if (!(size > 0 && size <= 3_000_000)) return fail('Cape-Bild zu groß');
+      if (!(size > 0 && size <= 16_000_000)) return fail('Cape-Bild zu groß');
       await store.set(['capeUp', me.uuid], { chunks: Math.ceil(size / 60000), size }, 3600_000);
       return json({ chunk: 60000 });
     }
@@ -820,7 +896,9 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
         .map(x => ({ id: x.id, name: clean(x.name, 40), kind: clean(x.kind, 16), price: Math.max(0, Math.min(1e7, Math.floor(Number(x.price)))) }));
       const rec = { id: randomToken().slice(0, 12), name, type, accent, banner: clean(b.banner, 160), items, by: me.name, at: Date.now(), until: Date.now() + days * 86400000 };
       await store.set(['event'], rec, days * 86400000);
-      return json({ ok: true, event: rec });
+      let pushed = 0;
+      for (const u of ((await store.get(['pushers'])) || []).slice(-60).reverse()) { if (pushed >= 40) break; pushed += await notify(u, { kind: 'event', title: 'Neues Event: ' + name, body: rec.banner || 'Schau in den Shop – es gibt Event-Items.' }); }
+      return json({ ok: true, event: rec, pushed });
     }
     if (p === '/admin/event/stop' && req.method === 'POST') { await store.set(['event'], { until: 0 }, 1000); return json({ ok: true }); }
     return fail('Unbekannte Admin-Aktion', 404);
@@ -885,7 +963,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const today = new Date().toISOString().slice(0, 10);
     const box = (await store.get(['inbox', me.uuid])) || [];
     const pending = box.filter(x => x.kind === 'buy').map(x => x.arg);
-    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, owned: Array.isArray(v.owned) ? v.owned : null, pending, stats: v.stats || null, seen: v.seen || 0, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
+    return json({ uuid: me.uuid, name: me.name, pro: !!v.pro, crystals: Number.isFinite(v.crystals) ? v.crystals : null, owned: Array.isArray(v.owned) ? v.owned : null, pending, stats: v.stats || null, year: v.year && v.year.y === new Date().getFullYear() ? v.year : null, seen: v.seen || 0, pc: { online: !!(v.seen && Date.now() - v.seen < 150_000), status: v.status || 'offline', server: v.server || null }, bonus: { today: bo?.day === today, streak: bo?.streak || 0 } });
   }
   // App-Bonus: einmal am Tag Kristalle fürs Öffnen der App (kommt über den Posteingang in Launcher/Spiel an)
   if (p === '/bonus' && req.method === 'POST') {
@@ -929,13 +1007,76 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     await store.set(['inbox', me.uuid], box.filter(x => !(x.kind === 'buy' && x.arg === b.id)), 1000 * 60 * 60 * 24 * 7);
     return json({ ok: true });
   }
+  // ---------- Benachrichtigungen für die Handy-App ----------
+  if (p === '/push/key') return json({ key: (await vapidKeys()).pub });
+  if (p === '/push/sub' && req.method === 'POST') {
+    const me = await who(req); if (!me || !me.app) return fail('Nur aus der Handy-App', 403);
+    const b = await body(req);
+    const ep = String(b.endpoint || '');
+    let subs = ((await store.get(['push', me.uuid])) || []).filter(x => x.endpoint !== ep);
+    if (b.off) { await store.set(['push', me.uuid], subs, 1000 * 60 * 60 * 24 * 90); return json({ ok: true }); }
+    if (!PUSH_HOST.test(ep) || ep.length > 600) return fail('Dieses Handy unterstützt keine Benachrichtigungen');
+    const prefs = { friend: !(b.prefs && b.prefs.friend === false), event: !(b.prefs && b.prefs.event === false) };
+    subs.push({ endpoint: ep, prefs, at: Date.now() });
+    await store.set(['push', me.uuid], subs.slice(-3), 1000 * 60 * 60 * 24 * 90);
+    const all = ((await store.get(['pushers'])) || []).filter(u => u !== me.uuid); all.push(me.uuid);
+    await store.set(['pushers'], all.slice(-500));
+    return json({ ok: true, prefs });
+  }
+  if (p === '/push/pull' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    const q = (await store.get(['pushq', me.uuid])) || [];
+    if (q.length) await store.set(['pushq', me.uuid], [], 1000);
+    return json({ items: q });
+  }
+  // ---------- Spiel vom Handy aus starten ----------
+  // Nur die eigene, gekoppelte App darf das; der Befehl gilt 2 Minuten. Der Launcher fragt ihn ab (/remote/poll)
+  // und startet nur, wenn er offen ist, jemand angemeldet ist und das Spiel nicht schon läuft.
+  if (p === '/remote/play' && req.method === 'POST') {
+    const me = await who(req); if (!me || !me.app) return fail('Nur aus der Handy-App', 403);
+    const v = (await store.get(['p', me.uuid])) || {};
+    if (!v.seen || Date.now() - v.seen > 150_000) return fail('Dein PC ist offline. Öffne zuerst den THHO Client am PC.', 409);
+    if (v.status === 'ingame') return fail('Du spielst schon.', 409);
+    const id = randomToken().slice(0, 12);
+    await store.set(['remote', me.uuid], { id, cmd: 'play', at: Date.now() }, 2 * 60_000);
+    return json({ ok: true, id });
+  }
+  if (p === '/remote/poll' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    if (me.app) return json({ cmd: null });
+    const r = await store.get(['remote', me.uuid]);
+    if (!r || Date.now() - r.at > 2 * 60_000) return json({ cmd: null });
+    await store.set(['remote', me.uuid], null, 1000);
+    return json({ cmd: r.cmd, id: r.id });
+  }
+  if (p === '/remote/ack' && req.method === 'POST') {
+    const me = await who(req); if (!me || me.app) return fail('Nicht erlaubt', 403);
+    const b = await body(req);
+    await store.set(['remoteack', me.uuid], { id: String(b.id || '').slice(0, 12), ok: !!b.ok, msg: String(b.msg || '').slice(0, 120), at: Date.now() }, 5 * 60_000);
+    return json({ ok: true });
+  }
+  if (p === '/remote/status' && req.method === 'POST') {
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    const b = await body(req), a = await store.get(['remoteack', me.uuid]);
+    const waiting = await store.get(['remote', me.uuid]);
+    return json({ ack: a && a.id === b.id ? a : null, waiting: !!(waiting && waiting.id === b.id) });
+  }
   // ---------- Freunde einladen: beide bekommen Kristalle ----------
   // Kristalle liegen beim Client; der Server ist nur die vertrauenswürdige Buchführung.
+  // Schutz vor Betrug:
+  //  1. Jeder Spieler braucht ein echtes, gekauftes Minecraft-Konto (Microsoft-Anmeldung) – Zweitkonten kosten Geld.
+  //  2. Jedes Konto kann nur EINMAL einen Code einlösen, nie den eigenen.
+  //  3. Gleiches Internet (gleiche IP) wie der Werber → kein Einlösen (typischer Trick mit Zweitkonto).
+  //  4. Der Werber bekommt seine Kristalle erst, wenn der Freund mindestens 1 Stunde gespielt hat.
+  //  5. Höchstens 10 belohnte Einladungen pro Monat.
   if (p === '/invite/me' && req.method === 'POST') {
     const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
     const code = 'THHO-' + me.uuid.replace(/-/g, '').slice(0, 6).toUpperCase();
     await store.set(['invowner', code], me.uuid);
-    return json({ code, invited: (await store.get(['invcount', me.uuid])) || 0, collectable: (await store.get(['invpending', me.uuid])) || 0, used: !!(await store.get(['invitedBy', me.uuid])), inviteeReward: 300, inviterReward: 500 });
+    await inviteSettle(me.uuid);
+    const wait = (await store.get(['invwait', me.uuid])) || [];
+    return json({ code, invited: (await store.get(['invcount', me.uuid])) || 0, collectable: (await store.get(['invpending', me.uuid])) || 0, waiting: wait.length,
+      used: !!(await store.get(['invitedBy', me.uuid])), inviteeReward: INVITE_REWARD, inviterReward: INVITE_REWARD, needMinutes: INVITE_PLAY_MS / 60000, monthMax: INVITE_MONTH_MAX });
   }
   if (p === '/invite/redeem' && req.method === 'POST') {
     const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
@@ -945,13 +1086,23 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const owner = await store.get(['invowner', code]);
     if (!owner) return fail('Diesen Code gibt es nicht.', 404);
     if (owner === me.uuid) return fail('Deinen eigenen Code kannst du nicht benutzen.');
+    const tag = await ipTag(req), ownerTag = await store.get(['ip', owner]);
+    if (tag && ownerTag && tag === ownerTag) return fail('Ihr seid im selben Internet – Einladungen gelten nur für Freunde aus einem anderen Haushalt.');
     await store.set(['invitedBy', me.uuid], owner);
     await store.set(['invcount', owner], ((await store.get(['invcount', owner])) || 0) + 1);
-    await store.set(['invpending', owner], ((await store.get(['invpending', owner])) || 0) + 500);
-    return json({ ok: true, reward: 300 });
+    const wait = (await store.get(['invwait', owner])) || [];
+    wait.push({ uuid: me.uuid, at: Date.now() });
+    await store.set(['invwait', owner], wait.slice(-50), 1000 * 60 * 60 * 24 * 60);
+    if (me.app) { // aus der Handy-App: Kristalle kommen über den Posteingang im Launcher/Spiel an
+      const box = (await store.get(['inbox', me.uuid])) || [];
+      box.push({ id: randomToken().slice(0, 12), from: 'THHO-App', kind: 'crystals', arg: INVITE_REWARD, at: Date.now() });
+      await store.set(['inbox', me.uuid], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+    }
+    return json({ ok: true, reward: INVITE_REWARD });
   }
   if (p === '/invite/collect' && req.method === 'POST') {
     const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    await inviteSettle(me.uuid);
     const n = (await store.get(['invpending', me.uuid])) || 0;
     if (n > 0) await store.set(['invpending', me.uuid], 0);
     return json({ crystals: n });
