@@ -20,7 +20,7 @@
   function setLook(l) {
     if (['schwarz', 'launcher', 'hell'].indexOf(l) < 0) l = 'schwarz';
     document.documentElement.dataset.look = l; store.set('look', l);
-    var tc = { schwarz: '#0b0b0d', launcher: '#0d0617', hell: '#f2f3f7' }[l];
+    var tc = { schwarz: '#0c0d10', launcher: '#0d0617', hell: '#f4f3ef' }[l];
     var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = tc;
     $$('#looks button').forEach(function (b) { b.classList.toggle('a', b.dataset.look === l); });
   }
@@ -65,6 +65,7 @@
     if (name === 'profile') renderProfile();
     if (name === 'admin') loadAdmin();
     if (name === 'shop') loadShop();
+    if (name === 'top') loadTop();
   }
   document.addEventListener('click', function (e) {
     var g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
@@ -73,16 +74,20 @@
 
   // ---------- Shop ----------
   // Katalog kommt von der Website (gleich wie Launcher und Spiel). Bezahlt wird im Spiel, weil dort die Kristalle liegen.
-  var CAT = null, shopCat = 'special';
+  var CAT = null, ALBUMS = null, shopCat = 'special';
   var SLOT = { hat: 'Kopf', face: 'Gesicht', back: 'Flügel', aura: 'Aura', shield: 'Schild', glint: 'Glanz' };
   function hue(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360; return h; }
   function loadShop() {
     var cat = CAT ? Promise.resolve(CAT) : fetch('catalog.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (c) { CAT = c; return c; });
+    if (!ALBUMS) fetch('albums.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (a) { ALBUMS = a; if (current === 'shop') renderShop(); }).catch(function () { ALBUMS = []; });
+    if (!S.event) loadEvent();
     cat.then(function () { renderShop(); return loadSelf(); }).catch(function () { $('#shopGrid').innerHTML = '<div class="empty">Shop gerade nicht erreichbar.</div>'; });
   }
   function owned(id) { return !!(S.me && S.me.owned && S.me.owned.indexOf(id) >= 0); }
   function pending(id) { return !!(S.me && S.me.pending && S.me.pending.indexOf(id) >= 0); }
+  function eventItem(id) { return S.event ? (S.event.items || []).filter(function (x) { return x.id === id; })[0] : null; }
   function inCat(it) {
+    if (shopCat === 'event') return !!eventItem(it.id);
     if (shopCat === 'special') return it.kind === 'Emote' && it.special;
     if (shopCat === 'emote') return it.kind === 'Emote' && !it.special;
     if (shopCat === 'cape') return it.kind === 'Cape';
@@ -102,7 +107,14 @@
   function renderShop() {
     if (!CAT) return;
     $('#shopGems').textContent = S.me && S.me.crystals != null ? S.me.crystals.toLocaleString('de-DE') : '–';
+    $('#catEvent').hidden = !S.event;
+    if (shopCat === 'event' && !S.event) shopCat = 'special';
+    $('#catEvent').textContent = S.event ? S.event.name : 'Event';
     $$('#shopCats button').forEach(function (b) { b.classList.toggle('a', b.dataset.cat === shopCat); });
+    $('#shopNote').textContent = shopCat === 'event' ? 'Event-Preise gelten beim Kauf im Launcher (Shop → Event). Hier siehst du, was es gibt.'
+      : shopCat === 'album' ? 'Sammle alle Teile einer Reihe. Ist ein Album voll, holst du den Bonus im Launcher ab (Shop → Album).'
+      : 'Bezahlt wird mit deinen Kristallen im Spiel. Der Kauf kommt beim nächsten Spielstart an.';
+    if (shopCat === 'album') return renderAlbums();
     var list = CAT.filter(inCat);
     if (!list.length) {
       var msg = shopCat === 'mine' ? (S.me && S.me.owned ? 'Du hast noch nichts gekauft.' : 'Starte einmal den Launcher, dann siehst du hier deine Sachen.') : 'Hier gibt es noch nichts.';
@@ -110,16 +122,52 @@
       return;
     }
     $('#shopGrid').innerHTML = list.map(function (it) {
+      var ev = shopCat === 'event' ? eventItem(it.id) : null;
       var btn = owned(it.id) ? '<button class="btn own" disabled>Gekauft</button>'
         : pending(it.id) ? '<button class="btn wait" data-cancel="' + esc(it.id) + '">Unterwegs · zurück</button>'
+        : ev ? '<button class="btn wait" disabled>' + ev.price.toLocaleString('de-DE') + ' <i class="gemi"></i> im Launcher</button>'
         : '<button class="btn" data-buy="' + esc(it.id) + '">' + it.price.toLocaleString('de-DE') + ' <i class="gemi"></i></button>';
+      var g = getGoal(), canGoal = !owned(it.id) && !pending(it.id) && !ev && it.price && !it.pro;
+      if (canGoal) btn += '<button class="gl' + (g && g.id === it.id ? ' on' : '') + '" data-goal="' + esc(it.id) + '">' + (g && g.id === it.id ? 'Dein Sparziel' : 'Als Sparziel') + '</button>';
       var sub = it.kind === 'Emote' ? (it.special ? 'Special-Emote' : it.walk ? 'Lauf-Emote' : 'Emote') : it.kind === 'Kosmetik' ? (SLOT[it.slot] || 'Kosmetik') : it.kind;
       return '<div class="sitem"><div class="pic">' + pic(it) + '</div><b>' + esc(it.name) + '</b><small>' + esc(sub) + '</small>' + btn + '</div>';
     }).join('');
   }
+  function renderAlbums() {
+    if (!ALBUMS) { $('#shopGrid').innerHTML = '<div class="empty">Lädt …</div>'; return; }
+    if (!ALBUMS.length) { $('#shopGrid').innerHTML = '<div class="empty">Alben gerade nicht erreichbar.</div>'; return; }
+    var known = S.me && S.me.owned;
+    $('#shopGrid').innerHTML = ALBUMS.map(function (a) {
+      var have = a.items.filter(owned).length, pc = Math.round(have / a.items.length * 100);
+      return '<div class="album"><div class="atop"><b>' + esc(a.name) + '</b><span>' + have + ' / ' + a.items.length + '</span></div>' +
+        '<div class="meter"><i style="width:' + pc + '%"></i></div>' +
+        '<div class="dots">' + a.items.map(function (id) { return '<i class="' + (owned(id) ? 'ok' : '') + '"></i>'; }).join('') + '</div>' +
+        (have === a.items.length ? '<small class="done">Komplett! Bonus von ' + a.bonus.toLocaleString('de-DE') + ' Kristallen im Launcher abholen.</small>'
+          : '<small>' + (known ? 'Noch ' + (a.items.length - have) + ' Teile' : 'Starte einmal den Launcher, dann siehst du deinen Stand') + ' · Bonus ' + a.bonus.toLocaleString('de-DE') + ' Kristalle</small>') + '</div>';
+    }).join('');
+  }
+  // Sparziel: liegt nur auf diesem Handy
+  function getGoal() { try { return JSON.parse(store.get('goal') || 'null'); } catch (e) { return null; } }
+  function setGoal(g) { store.set('goal', g ? JSON.stringify(g) : null); renderGoal(); }
+  function renderGoal() {
+    var g = getGoal(), box = $('#goalBox'); if (!box) return;
+    if (g && owned(g.id)) { setGoal(null); toast('Sparziel „' + g.name + '“ geschafft!'); return; }
+    if (!g) { box.innerHTML = '<button class="link" data-go="shop">Sparziel festlegen</button><span class="muted small"> – such dir im Shop ein Wunsch-Item aus.</span>'; return; }
+    var have = S.me && S.me.crystals != null ? S.me.crystals : 0, pc = Math.min(100, Math.round(have / g.price * 100));
+    box.innerHTML = '<div class="gtop"><b>Sparziel: ' + esc(g.name) + '</b><span>' + have.toLocaleString('de-DE') + ' / ' + g.price.toLocaleString('de-DE') + '</span></div>' +
+      '<div class="meter" style="margin:0"><i style="width:' + pc + '%"></i></div>' +
+      '<div class="x">' + (have >= g.price ? 'Genug Kristalle – du kannst es dir holen!' : 'Noch ' + (g.price - have).toLocaleString('de-DE') + ' Kristalle') + '</div>';
+  }
   $('#shopCats').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; shopCat = b.dataset.cat; renderShop(); });
   $('#shopGrid').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-buy]'), c = e.target.closest('[data-cancel]');
+    var b = e.target.closest('[data-buy]'), c = e.target.closest('[data-cancel]'), gl = e.target.closest('[data-goal]');
+    if (gl) {
+      var gi = CAT.filter(function (x) { return x.id === gl.dataset.goal; })[0]; if (!gi) return;
+      var cur = getGoal();
+      if (cur && cur.id === gi.id) { setGoal(null); toast('Sparziel entfernt'); }
+      else { setGoal({ id: gi.id, name: gi.name, price: gi.price }); toast('Sparziel: ' + gi.name); }
+      renderShop(); return;
+    }
     if (b) {
       var it = CAT.filter(function (x) { return x.id === b.dataset.buy; })[0];
       if (!it) return;
@@ -179,6 +227,7 @@
     return api('/self', {}).then(function (me) {
       S.me = me;
       $('#hello').textContent = 'Hey ' + me.name;
+      renderGoal(); renderYear(me.year);
       $('#meHead').src = head(me.uuid, 84);
       $('#gems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
       if (current === 'shop') renderShop();
@@ -194,7 +243,8 @@
   function renderBonus() {
     var b = (S.me && S.me.bonus) || { today: false, streak: 0 };
     var shown = b.today ? b.streak : b.streak; // abgeholte Tage
-    $('#streak').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return '<i class="' + (i <= shown ? 'ok' : '') + '"></i>'; }).join('');
+    $('#streak').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return '<i class="' + (i <= shown ? 'ok' : '') + '">' + i + '</i>'; }).join('');
+    $('#streakTxt').textContent = shown ? 'Tag ' + shown + ' von 7' : '';
     var next = b.today ? Math.min(7, b.streak + 1) : Math.min(7, b.streak + 1);
     var btn = $('#bonusBtn');
     if (b.today) { btn.disabled = true; btn.textContent = 'Morgen +' + bonusAmount(next); }
@@ -223,21 +273,90 @@
     var d = Math.round(h / 24); return d === 1 ? 'gestern' : 'vor ' + d + ' Tagen';
   }
   function loadHome() {
+    $('#today').textContent = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
     loadSelf().catch(function (e) { toast(e.message); });
     api('/announce/current').then(function (r) {
       var a = r.announce; $('#announce').hidden = !a;
       if (a) { $('#anTitle').textContent = a.title || ('Ansage von ' + (a.from || 'THHO')); $('#anText').textContent = a.text; }
     }).catch(function () { });
     loadFriendsData().then(renderHomeFriends).catch(function () { });
+    loadEvent(); loadInvite();
   }
+  // ---------- Event ----------
+  var EVTYPE = { motto: 'Event', doppel: 'Doppel-Event', wettbewerb: 'Wettbewerb' };
+  function loadEvent() {
+    return api('/event').then(function (r) { S.event = r.event || null; renderEvent(); if (current === 'shop') renderShop(); }).catch(function () { });
+  }
+  function left(t) {
+    var m = Math.max(0, Math.round((t - Date.now()) / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+    return d ? 'Noch ' + d + ' T ' + h + ' Std.' : h ? 'Noch ' + h + ' Std. ' + (m % 60) + ' Min.' : 'Noch ' + m + ' Min.';
+  }
+  function renderEvent() {
+    var e = S.event, box = $('#eventBox'); box.hidden = !e; if (!e) return;
+    box.style.setProperty('--ev', /^#[0-9a-f]{6}$/i.test(e.accent || '') ? e.accent : '');
+    $('#evType').textContent = EVTYPE[e.type] || 'Event'; $('#evLeft').textContent = left(e.until);
+    $('#evName').textContent = e.name; $('#evBanner').textContent = e.banner || ''; $('#evBanner').hidden = !e.banner;
+    var it = (e.items || []).slice(0, 3);
+    $('#evItems').innerHTML = it.map(function (x) { return '<div><span>' + esc(x.name) + '<small>' + esc(x.kind || '') + '</small></span><span class="pr"><i class="gemi"></i>' + x.price.toLocaleString('de-DE') + '</span></div>'; }).join('');
+    $('#evItems').hidden = !it.length;
+    $('#evShop').hidden = !(e.items || []).length;
+  }
+  $('#evShop').addEventListener('click', function () { shopCat = 'event'; go('shop'); });
+  // ---------- Einladen ----------
+  function loadInvite() {
+    api('/invite/me', {}).then(function (r) {
+      S.invite = r; $('#inviteBox').hidden = false;
+      $('#invCode').textContent = r.code; $('#invTheirs').textContent = r.inviteeReward; $('#invMine').textContent = r.inviterReward;
+      $('#invCount').textContent = r.invited ? r.invited + (r.invited === 1 ? ' eingeladen' : ' eingeladen') : '';
+      $('#invWait').hidden = !r.collectable; $('#invWait').textContent = r.collectable ? r.collectable.toLocaleString('de-DE') + ' Kristalle warten auf dich – im Launcher unter Shop → Einladen abholen.' : '';
+      $('#invRedeem').hidden = !!r.used;
+    }).catch(function () { $('#inviteBox').hidden = true; });
+  }
+  $('#invShare').addEventListener('click', function () {
+    if (!S.invite) return;
+    var text = 'Hol dir den THHO Client und gib meinen Code ' + S.invite.code + ' ein – dann bekommst du ' + S.invite.inviteeReward + ' Kristalle geschenkt!';
+    var url = new URL('../', location.href).href;
+    if (navigator.share) { navigator.share({ title: 'THHO Client', text: text, url: url }).catch(function () { }); return; }
+    (navigator.clipboard ? navigator.clipboard.writeText(text + ' ' + url) : Promise.reject()).then(function () { toast('Code kopiert'); }).catch(function () { toast(S.invite.code); });
+  });
+  $('#invBtn').addEventListener('click', function () {
+    var code = $('#invIn').value.trim().toUpperCase(); if (!code) return toast('Bitte einen Code eingeben');
+    $('#invBtn').disabled = true;
+    api('/invite/redeem', { code: code }).then(function (r) { toast('+' + r.reward + ' Kristalle! Sie kommen beim nächsten Spielstart an.'); $('#invIn').value = ''; loadInvite(); })
+      .catch(function (e) { toast(e.message); }).then(function () { $('#invBtn').disabled = false; });
+  });
+  // ---------- Jahresrückblick ----------
+  var MON = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  var MONL = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  function renderYear(y) {
+    var box = $('#yearBox'); box.hidden = !(y && y.total > 0); if (box.hidden) return;
+    $('#yrTitle').textContent = 'Dein Jahr ' + y.y; $('#yrTotal').textContent = hours(y.total);
+    var m = Array.isArray(y.months) && y.months.length === 12 ? y.months : null, mx = m ? Math.max.apply(null, m) || 1 : 1;
+    $('#yrChart').innerHTML = m ? '<div class="months">' + m.map(function (v, i) { return '<i class="' + (i === y.topMonth ? 'top' : '') + '" style="height:' + Math.max(4, Math.round(v / mx * 100)) + '%"></i>'; }).join('') + '</div><div class="mlbl">' + MON.map(function (x) { return '<span>' + x[0] + '</span>'; }).join('') + '</div>' : '';
+    var cells = [[y.activeDays + ' Tage', 'gespielt'], [y.streak + ' Tage', 'längste Serie'], [y.topMonth >= 0 ? MONL[y.topMonth] : '–', 'stärkster Monat'], [y.topHour >= 0 ? y.topHour + ' Uhr' : '–', 'Lieblingszeit'], [y.sessions, 'Spielrunden'], [y.longest ? hours(y.longest) : '–', 'längste Runde']];
+    $('#yrGrid').innerHTML = cells.map(function (c) { return '<div><b>' + esc(c[0]) + '</b><small>' + esc(c[1]) + '</small></div>'; }).join('');
+  }
+  // ---------- Bestenliste ----------
+  var topRange = 'week';
+  function loadTop() {
+    $$('#topRange button').forEach(function (b) { b.classList.toggle('a', b.dataset.range === topRange); });
+    if (!$('#topList').children.length) $('#topList').innerHTML = '<div class="empty">Lädt …</div>';
+    api('/leaderboard?range=' + topRange).then(function (r) {
+      var me = S.me ? S.me.uuid : store.get('uuid'), p = r.players || [];
+      $('#topList').innerHTML = p.length ? p.map(function (x) {
+        return '<div class="item' + (x.uuid === me ? ' me' : '') + '"><span class="rank">' + x.rank + '</span><img class="av sm" src="' + head(x.uuid, 40) + '" alt=""><div class="info"><b>' + esc(x.name) + '</b>' +
+          (x.pro ? ' <span class="badge">PRO</span>' : '') + '<small>' + (x.online ? '<span class="dot on"></span>online' : (x.uuid === me ? 'Du' : '&nbsp;')) + '</small></div><span class="hrs">' + hours(x.ms) + '</span></div>';
+      }).join('') : '<div class="empty">Noch niemand in der Liste.</div>';
+    }).catch(function (e) { $('#topList').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
+  $('#topRange').addEventListener('click', function (e) { var b = e.target.closest('[data-range]'); if (!b) return; topRange = b.dataset.range; $('#topList').innerHTML = ''; loadTop(); });
   function renderHomeFriends() {
-    var on = (S.friends.friends || []).filter(function (f) { return f.online; });
-    $('#onCount').textContent = on.length;
-    $('#onHeads').innerHTML = on.slice(0, 5).map(function (f) { return '<img src="' + head(f.uuid, 40) + '" alt="">'; }).join('');
-    $('#tLive').hidden = !on.length;
-    $('#liveList').innerHTML = on.slice(0, 4).map(function (f) {
+    var all = S.friends.friends || [], on = all.filter(function (f) { return f.online; });
+    $('#onCount').textContent = on.length + ' / ' + all.length;
+    $('#liveList').innerHTML = on.length ? on.slice(0, 4).map(function (f) {
       return '<div class="row"><img class="av sm" src="' + head(f.uuid, 40) + '" alt=""><div><b>' + esc(f.name) + '</b><small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div></div>';
-    }).join('');
+    }).join('') + (on.length > 4 ? '<div class="row"><small>und ' + (on.length - 4) + ' weitere</small></div>' : '')
+      : '<div class="empty">' + (all.length ? 'Gerade ist keiner deiner Freunde online.' : 'Noch keine Freunde – füge jemanden hinzu.') + '</div>';
   }
 
   // ---------- Freunde ----------
@@ -328,7 +447,7 @@
     $('#profGems').textContent = me.crystals == null ? '' : me.crystals.toLocaleString('de-DE') + ' Kristalle';
     setLook(store.get('look') || 'schwarz');
     var ios = /iPhone|iPad/.test(navigator.userAgent), standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-    $('#installHint').innerHTML = standalone ? 'Die App ist auf deinem Startbildschirm. 👍'
+    $('#installHint').innerHTML = standalone ? 'Die App ist auf deinem Startbildschirm.'
       : ios ? 'Tippe in Safari unten auf <b>Teilen</b> und dann auf <b>Zum Home-Bildschirm</b>. Dann öffnet sich THHO wie eine richtige App.'
         : 'Tippe im Browser-Menü auf <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b>.';
   }
