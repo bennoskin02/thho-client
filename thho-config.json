@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-11T21:33:01.044Z",
+  "updated": "2026-12-14T20:46:11.358Z",
   "creators": [
     {
       "code": "BEN",
@@ -78,7 +78,7 @@
   ],
   "site": {
     "accent": "#793e3e",
-    "style": "glut",
+    "style": "schwarz",
     "hero": [
       "Minecraft.",
       "Schneller.",
@@ -95,7 +95,7 @@
       }
     ],
     "sections": {
-      "video": true,
+      "video": false,
       "angebote": true,
       "capes": true,
       "pro": true,
@@ -142,8 +142,8 @@
       },
       {
         "tag": "SHOP",
-        "title": "Phönix-Cape",
-        "text": "Animiertes Cape für 1.200 Kristalle.",
+        "title": "Sakura-Cape",
+        "text": "Kirschblüten-Cape – animiert, im Shop.",
         "img": "angebot-2.jpg",
         "cape": "sakura"
       },
