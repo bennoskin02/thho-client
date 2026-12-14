@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-14T21:13:45.925Z",
+  "updated": "2026-12-14T22:46:06.127Z",
   "creators": [
     {
       "code": "BEN",
@@ -55,7 +55,8 @@
     "8658c25524ad63ac4af45dfc84a28ddef0172cb97c8d1eb91ec3333cee771c6e": 3000,
     "d5f250573b94f2d4b66b8afa7393f924576a68444df7dc42a1c48f2b9c15babc": 3000,
     "d4c1b9fa5c643298f2d94344052b12fb026b2e95ff3bbf492e9a0d7dd17588fc": 3000,
-    "587865fc416a90efe8278a87fe7ad73f7f0bbd79898a01a8b18a180bfbb7580b": 3000
+    "587865fc416a90efe8278a87fe7ad73f7f0bbd79898a01a8b18a180bfbb7580b": 3000,
+    "554ecab37b08a7206e4d735153b1edd29c15288f974444583ad965989b93bfac": 3000
   },
   "packPrices": {
     "k500": "",
