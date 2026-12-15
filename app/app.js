@@ -68,6 +68,7 @@
     if (name === 'top') loadTop();
   }
   document.addEventListener('click', function (e) {
+    var hc = e.target.closest('#liveList [data-chat]'); if (hc) { openChat(hc.dataset.chat); return; }
     var g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
     var l = e.target.closest('#looks [data-look]'); if (l) setLook(l.dataset.look);
   });
@@ -215,6 +216,8 @@
   function logout(msg) {
     S.token = null; S.me = null; S.friends = null; S.admin = false;
     store.set('token', null); store.set('name', null); store.set('uuid', null);
+    if (store.get('push') === '1' && pushSupported()) navigator.serviceWorker.ready.then(function (r) { return r.pushManager.getSubscription(); }).then(function (s) { if (s) s.unsubscribe(); }).catch(function () { });
+    store.set('push', null); saveAuth();
     $('#navAdmin').hidden = true;
     go('connect');
     if (msg) $('#connectErr').textContent = msg;
@@ -231,7 +234,7 @@
       $('#meHead').src = head(me.uuid, 84);
       $('#gems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
       if (current === 'shop') renderShop();
-      renderBonus();
+      renderBonus(); renderPc();
       var st = me.stats || {};
       $('#stToday').textContent = hours(st.today); $('#stWeek').textContent = hours(st.week); $('#stTotal').textContent = hours(st.total);
       var goal = 7 * 3600000; // Ziel: 1 Stunde am Tag
@@ -239,6 +242,36 @@
       $('#stHint').textContent = st.week ? (st.week >= goal ? 'Wochenziel geschafft!' : 'Noch ' + hours(goal - st.week) + ' bis zum Wochenziel (7 Std.)') : 'Starte den THHO Client, dann siehst du hier deine Spielzeit.';
     });
   }
+  // ---------- Spiel am PC starten ----------
+  var remote = null;
+  function renderPc() {
+    var pc = (S.me && S.me.pc) || { online: false }, btn = $('#playBtn');
+    if (remote) return;
+    var ing = pc.online && pc.status === 'ingame';
+    $('#pcState').innerHTML = '<span class="dot ' + (ing ? 'ingame' : pc.online ? 'on' : '') + '"></span>' + (ing ? 'Spielt' : pc.online ? 'Launcher offen' : 'Offline');
+    $('#pcHint').textContent = ing ? (pc.server ? 'Du spielst gerade auf ' + pc.server + '.' : 'Minecraft läuft gerade auf deinem PC.')
+      : pc.online ? 'Ein Tipp, und Minecraft startet auf deinem PC – mit der zuletzt gewählten Version.'
+      : 'Öffne den THHO Client am PC und melde dich an, dann kannst du das Spiel von hier starten.';
+    btn.disabled = !pc.online || ing; btn.classList.toggle('go', pc.online && !ing);
+    btn.textContent = ing ? 'Läuft schon' : 'Spiel am PC starten';
+  }
+  $('#playBtn').addEventListener('click', function () {
+    var btn = $('#playBtn'); btn.disabled = true; btn.textContent = 'Wird gesendet …';
+    api('/remote/play', {}).then(function (r) {
+      remote = { id: r.id, t0: Date.now() };
+      btn.textContent = 'Warte auf deinen PC …'; $('#pcHint').textContent = 'Der Launcher holt den Befehl in den nächsten Sekunden ab.';
+      var tick = function () {
+        if (!remote) return;
+        api('/remote/status', { id: remote.id }).then(function (s) {
+          if (s.ack) { toast(s.ack.msg || (s.ack.ok ? 'Minecraft startet' : 'Ging nicht')); return done(); }
+          if (Date.now() - remote.t0 > 45000) { toast(s.waiting ? 'Dein PC hat nicht reagiert – ist der Launcher offen?' : 'Keine Antwort vom PC'); return done(); }
+          setTimeout(tick, 3000);
+        }).catch(function () { done(); });
+      };
+      var done = function () { remote = null; loadSelf().catch(renderPc); };
+      setTimeout(tick, 3000);
+    }).catch(function (e) { toast(e.message); remote = null; renderPc(); });
+  });
   function bonusAmount(streak) { return 20 + (Math.min(7, streak) - 1) * 5; }
   function renderBonus() {
     var b = (S.me && S.me.bonus) || { today: false, streak: 0 };
@@ -354,7 +387,7 @@
     var all = S.friends.friends || [], on = all.filter(function (f) { return f.online; });
     $('#onCount').textContent = on.length + ' / ' + all.length;
     $('#liveList').innerHTML = on.length ? on.slice(0, 4).map(function (f) {
-      return '<div class="row"><img class="av sm" src="' + head(f.uuid, 40) + '" alt=""><div><b>' + esc(f.name) + '</b><small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div></div>';
+      return '<div class="row" data-chat="' + esc(f.uuid) + '"><img class="av sm" src="' + head(f.uuid, 40) + '" alt=""><div><b>' + esc(f.name) + '</b><small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div></div>';
     }).join('') + (on.length > 4 ? '<div class="row"><small>und ' + (on.length - 4) + ' weitere</small></div>' : '')
       : '<div class="empty">' + (all.length ? 'Gerade ist keiner deiner Freunde online.' : 'Noch keine Freunde – füge jemanden hinzu.') + '</div>';
   }
@@ -446,11 +479,64 @@
     $('#profPro').hidden = !me.pro;
     $('#profGems').textContent = me.crystals == null ? '' : me.crystals.toLocaleString('de-DE') + ' Kristalle';
     setLook(store.get('look') || 'schwarz');
+    renderNotif();
     var ios = /iPhone|iPad/.test(navigator.userAgent), standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     $('#installHint').innerHTML = standalone ? 'Die App ist auf deinem Startbildschirm.'
       : ios ? 'Tippe in Safari unten auf <b>Teilen</b> und dann auf <b>Zum Home-Bildschirm</b>. Dann öffnet sich THHO wie eine richtige App.'
         : 'Tippe im Browser-Menü auf <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b>.';
   }
+
+  // ---------- Benachrichtigungen (Web-Push, kostenlos) ----------
+  // Der Server stupst das Handy nur an; die Nachricht selbst holt der Service-Worker mit dem Token ab.
+  function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  function b64ToU8(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var r = atob(s), u = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) u[i] = r.charCodeAt(i); return u; }
+  function saveAuth() { if (!window.caches) return; var k = new URL('auth-data', location.href).href; caches.open('thho-auth').then(function (c) { return S.token ? c.put(k, new Response(JSON.stringify({ base: S.base, token: S.token }))) : c.delete(k); }).catch(function () { }); }
+  function prefs() { return { friend: $('#nFriend').checked, event: $('#nEvent').checked }; }
+  function getPrefs() { try { return JSON.parse(store.get('pushprefs') || 'null') || { friend: true, event: true }; } catch (e) { return { friend: true, event: true }; } }
+  function renderNotif() {
+    var p = getPrefs(); $('#nFriend').checked = p.friend; $('#nEvent').checked = p.event;
+    var on = store.get('push') === '1', btn = $('#notifBtn'), hint = $('#notifHint');
+    var ios = /iPhone|iPad/.test(navigator.userAgent), standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    if (!pushSupported()) { btn.hidden = true; hint.textContent = ios && !standalone ? 'Auf dem iPhone gehen Benachrichtigungen, wenn du die App zum Home-Bildschirm hinzufügst (siehe unten).' : 'Dieser Browser kann keine Benachrichtigungen anzeigen.'; return; }
+    btn.hidden = false;
+    if (Notification.permission === 'denied') { btn.disabled = true; btn.textContent = 'Blockiert'; hint.textContent = 'Du hast Benachrichtigungen blockiert. Erlaube sie in den Einstellungen deines Handys für diese App.'; return; }
+    btn.disabled = false; btn.classList.toggle('ghost', on);
+    btn.textContent = on ? 'Benachrichtigungen ausschalten' : 'Benachrichtigungen einschalten';
+    hint.textContent = on ? 'Ist an. Du bekommst eine Meldung, auch wenn die App zu ist.' : 'Du bekommst eine Meldung aufs Handy, auch wenn die App zu ist.';
+  }
+  function pushSub() {
+    return navigator.serviceWorker.ready.then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (s) {
+        return s || api('/push/key').then(function (k) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(k.key) }); });
+      });
+    });
+  }
+  function pushOn() {
+    return Notification.requestPermission().then(function (perm) {
+      if (perm !== 'granted') throw new Error('Ohne Erlaubnis gehen keine Benachrichtigungen.');
+      return pushSub();
+    }).then(function (sub) { saveAuth(); return api('/push/sub', { endpoint: sub.endpoint, prefs: prefs() }); })
+      .then(function () { store.set('push', '1'); toast('Benachrichtigungen sind an'); });
+  }
+  function pushOff() {
+    return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (s) {
+      store.set('push', null);
+      if (!s) return;
+      return api('/push/sub', { endpoint: s.endpoint, off: true }).catch(function () { }).then(function () { return s.unsubscribe(); });
+    }).then(function () { toast('Benachrichtigungen sind aus'); });
+  }
+  $('#notifBtn').addEventListener('click', function () {
+    var b = $('#notifBtn'); b.disabled = true;
+    (store.get('push') === '1' ? pushOff() : pushOn()).catch(function (e) { toast((e && e.message) || 'Ging nicht'); }).then(renderNotif);
+  });
+  ['#nFriend', '#nEvent'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      store.set('pushprefs', JSON.stringify(prefs()));
+      if (store.get('push') !== '1') return;
+      pushSub().then(function (sub) { return api('/push/sub', { endpoint: sub.endpoint, prefs: prefs() }); }).then(function () { toast('Gespeichert'); }).catch(function (e) { toast(e.message); });
+    });
+  });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.go && S.token) go(e.data.go); });
 
   // ---------- Admin ----------
   function loadAdmin() {
@@ -485,7 +571,9 @@
   // ---------- Start der App ----------
   function start() {
     if (!S.token) { go('connect'); return; }
-    go('home');
+    saveAuth();
+    var to = new URLSearchParams(location.search).get('go');
+    go(['shop', 'friends', 'top', 'profile'].indexOf(to) >= 0 ? to : 'home');
     api('/admin/me').then(function (r) { S.admin = !!r.admin; $('#navAdmin').hidden = !S.admin; }).catch(function () { });
   }
   // Regelmäßig auffrischen (nur wenn die App sichtbar ist)
@@ -493,6 +581,7 @@
     if (document.hidden || !S.token) return;
     if (current === 'chat') loadChat();
   }, 4000);
+  setInterval(function () { if (!document.hidden && S.token && current === 'home' && !remote) api('/self', {}).then(function (me) { S.me = me; renderPc(); }).catch(function () { }); }, 15000);
   setInterval(function () {
     if (document.hidden || !S.token) return;
     if (current === 'home') loadHome(); else if (current === 'friends') loadFriends(); else loadFriendsData().catch(function () { });
