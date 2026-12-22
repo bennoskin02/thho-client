@@ -20,7 +20,7 @@
   function setLook(l) {
     if (['schwarz', 'launcher', 'hell'].indexOf(l) < 0) l = 'schwarz';
     document.documentElement.dataset.look = l; store.set('look', l);
-    var tc = { schwarz: '#0c0d10', launcher: '#0d0617', hell: '#f4f3ef' }[l];
+    var tc = { schwarz: '#17150f', launcher: '#0d0617', hell: '#f7f4ec' }[l];
     var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = tc;
     $$('#looks button').forEach(function (b) { b.classList.toggle('a', b.dataset.look === l); });
   }
@@ -50,14 +50,43 @@
       .catch(function () { S.base = DEFAULT_NET; });
   }
 
+  // ---------- Figuren ----------
+  var F = window.THHO_FIGUR;
+  // Bühnenfarben passend zum Hut: Hintergrund, großes Wort, Schrift
+  var FARBEN = { k_ritterhelm: ['#b7c8d8', '#34506b'], k_kabuto: ['#e3b7a0', '#8c2016'], k_piratehat: ['#e4d3ae', '#a33420'], k_witchhat: ['#d9b23a', '#4a2a7a'], k_dragonhorns: ['#c9d8b4', '#1f5a37'], k_vikinghelm: ['#a9cfc0', '#1d5a4c'], k_crown: ['#a9c4ea', '#1d4f96'], k_pharaohaube: ['#f0cf8a', '#9a3b22'], k_froschhut: ['#cfe3a6', '#2f6a2b'], k_weihnachtsmuetze: ['#cfe0d2', '#b3261e'], k_catears: ['#f0d58a', '#a3421c'], k_flamecrown: ['#ffd08a', '#b8330f'], k_icecrown: ['#cfe6f2', '#1f5f86'] };
+  var TOENE = [['#e4d3ae', '#a33420'], ['#b7c8d8', '#34506b'], ['#a9cfc0', '#1d5a4c'], ['#f0d58a', '#a3421c'], ['#cdbce0', '#4a2a7a']];
+  function farben(l, uuid) { return FARBEN[l && l.hat] || TOENE[parseInt(String(uuid || '0').slice(-2), 16) % TOENE.length || 0]; }
+  function teile(l) { return l ? ['hat', 'face', 'wings', 'aura', 'shield', 'glint'].map(function (k) { return l[k]; }).filter(Boolean) : []; }
+  // Was Spieler gerade tragen (gleiche Abfrage wie im Spiel)
+  var LOOKS = {};
+  function holLooks(ids) {
+    var alt = ids.filter(function (u) { return u && !(LOOKS[u] && Date.now() - LOOKS[u].t < 60000); });
+    if (!alt.length) return Promise.resolve();
+    return api('/q', { ids: alt }).then(function (r) { alt.forEach(function (u) { var k = String(u).replace(/-/g, '').toLowerCase(), v = (r.players || {})[k] || {}; LOOKS[u] = { t: Date.now(), look: v.look || null, cape: v.cape || null }; }); }).catch(function () { });
+  }
+  function lookOf(u) { return (LOOKS[u] && LOOKS[u].look) || null; }
+  function mann(u, o) { var r = { uuid: u, teile: teile(lookOf(u)), cape: LOOKS[u] && LOOKS[u].cape }; for (var k in o) r[k] = o[k]; return r; }
+  function buehne(el, u, l) { var f = farben(l || lookOf(u), u); el.style.setProperty('--b', f[0]); el.style.setProperty('--w', f[1]); return f; }
+  // Großes Wort so groß wie möglich
+  function wort(el, txt, max) { el.textContent = txt; el.style.fontSize = '100px'; var w = el.scrollWidth || 1, b = el.parentNode.clientWidth - 32; el.style.fontSize = Math.min(max || 150, Math.floor(b / w * 100)) + 'px'; }
+  function mich() { return (S.me && S.me.uuid) || store.get('uuid'); }
+  function zeigStart() {
+    var u = mich(); if (!u) return;
+    var f = buehne($('#homeStage'), u); if (current === 'home') document.querySelector('meta[name="theme-color"]').content = f[0];
+    wort($('#hello'), String((S.me && S.me.name) || store.get('name') || '').toUpperCase());
+    F.zeig($('#homeFig'), mann(u, { haltung: 'winken', yaw: -.35, z: .9, y: 2 }));
+  }
+  addEventListener('resize', function () { if (current === 'home') zeigStart(); });
+
   // ---------- Navigation ----------
   var current = '';
   function go(name) {
     if (!S.token && name !== 'connect') name = 'connect';
     current = name;
     $$('.screen').forEach(function (s) { s.hidden = s.id !== 's-' + name; });
-    $('#nav').hidden = name === 'connect' || name === 'chat';
-    $$('#nav button').forEach(function (b) { b.classList.toggle('a', b.dataset.go === name); });
+    $('#nav').hidden = name === 'connect' || name === 'chat'; $$('.seite').forEach(function (s) { s.hidden = true; });
+    var mt = document.querySelector('meta[name="theme-color"]'); mt.content = { home: mt.content, friends: '#12665e', top: '#12665e', chat: '#0b7a4b' }[name] || getComputedStyle(document.body).backgroundColor;
+    $$('#nav button').forEach(function (b) { b.classList.toggle('a', b.dataset.go === (name === 'friend' ? 'friends' : name === 'admin' ? 'profile' : name)); });
     if (name !== 'chat') S.chat = null;
     window.scrollTo(0, 0);
     if (name === 'home') loadHome();
@@ -68,19 +97,29 @@
     if (name === 'top') loadTop();
   }
   document.addEventListener('click', function (e) {
+    var zu = e.target.closest('[data-zu]'); if (zu) { $('#' + zu.dataset.zu).hidden = true; return; }
     var hc = e.target.closest('#liveList [data-chat]'); if (hc) { openChat(hc.dataset.chat); return; }
     var g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
     var l = e.target.closest('#looks [data-look]'); if (l) setLook(l.dataset.look);
   });
+  // Zwischen den Seiten wischen
+  var TABS = ['home', 'shop', 'friends', 'top', 'profile'], wi = null;
+  document.addEventListener('touchstart', function (e) { var x = e.touches[0]; wi = e.touches.length > 1 || x.clientX < 24 || x.clientX > innerWidth - 24 || e.target.closest('.chips, input, textarea, #shopFig, .seite') ? null : { x: x.clientX, y: x.clientY, t: Date.now() }; }, { passive: true });
+  document.addEventListener('touchend', function (e) {
+    if (!wi) return; var x = e.changedTouches[0], dx = x.clientX - wi.x, dy = x.clientY - wi.y, i = TABS.indexOf(current), schnell = Date.now() - wi.t < 600; wi = null;
+    if (i < 0 || !schnell || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * .6) return;
+    var n = TABS[i + (dx < 0 ? 1 : -1)]; if (n) go(n);
+  }, { passive: true });
 
   // ---------- Shop ----------
   // Katalog kommt von der Website (gleich wie Launcher und Spiel). Bezahlt wird im Spiel, weil dort die Kristalle liegen.
-  var CAT = null, ALBUMS = null, shopCat = 'special';
+  var CAT = null, ALBUMS = null, BILDER = null, shopCat = 'cosm', wahl = null;
   var SLOT = { hat: 'Kopf', face: 'Gesicht', back: 'Flügel', aura: 'Aura', shield: 'Schild', glint: 'Glanz' };
   function hue(id) { var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360; return h; }
   function loadShop() {
     var cat = CAT ? Promise.resolve(CAT) : fetch('catalog.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (c) { CAT = c; return c; });
     if (!ALBUMS) fetch('albums.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (a) { ALBUMS = a; if (current === 'shop') renderShop(); }).catch(function () { ALBUMS = []; });
+    if (!BILDER) fetch('bilder.json').then(function (r) { return r.json(); }).then(function (b) { BILDER = b; if (current === 'shop') renderShop(); }).catch(function () { });
     if (!S.event) loadEvent();
     cat.then(function () { renderShop(); return loadSelf(); }).catch(function () { $('#shopGrid').innerHTML = '<div class="empty">Shop gerade nicht erreichbar.</div>'; });
   }
@@ -97,13 +136,24 @@
     return owned(it.id) || pending(it.id);
   }
   function pic(it) {
-    if (it.kind === 'Namensfarbe') {
-      var st = it.color2 ? 'background:linear-gradient(90deg,' + it.color + ',' + it.color2 + ');-webkit-background-clip:text;background-clip:text;color:transparent' : 'color:' + it.color;
-      return '<span class="nm" style="' + st + '">' + esc(S.me ? S.me.name : it.name) + '</span>';
-    }
-    if (it.kind === 'Cape') return '<svg viewBox="0 0 10 16"><path d="M1 0h8v16H1z" fill="hsl(' + hue(it.id) + ' 55% 45%)"/><path d="M1 0h8v2H1z" fill="hsl(' + hue(it.id) + ' 55% 30%)"/></svg>';
-    if (it.kind === 'Kosmetik') return '<span style="font-size:13px;color:hsl(' + hue(it.id) + ' 70% 60%)">' + esc(SLOT[it.slot] || 'Kosmetik') + '</span>';
-    return esc(it.icon || '?');
+    if (it.kind === 'Namensfarbe') return '<span class="nm" style="' + nameStil(it) + '">' + esc((S.me ? S.me.name : it.name).slice(0, 7)) + '</span>';
+    var art = it.kind === 'Cape' ? 'capes' : it.kind === 'Emote' ? 'emotes' : 'kosmetik', b = BILDER && BILDER[art], n = b ? b.ids.indexOf(it.id) : -1;
+    if (n < 0) return '<span class="nm">' + esc(it.name) + '</span>';
+    return '<i class="bi ' + art + '" style="background-image:url(bilder-' + art + '.webp);background-size:' + b.sp * 100 + '% ' + b.z * 100 + '%;background-position:' + n % b.sp / (b.sp - 1) * 100 + '% ' + Math.floor(n / b.sp) / Math.max(1, b.z - 1) * 100 + '%"></i>';
+  }
+  function nameStil(it) { return it.color2 ? 'background:linear-gradient(90deg,' + it.color + ',' + it.color2 + ');-webkit-background-clip:text;background-clip:text;color:transparent' : 'color:' + it.color; }
+  // Ausgewähltes Teil an der eigenen Figur zeigen
+  var FELD = { hat: 'hat', face: 'face', back: 'wings', aura: 'aura', shield: 'shield', glint: 'glint' };
+  function anprobe(dreh) {
+    var u = mich(), it = wahl, l = {}, a = lookOf(u) || {}, o = { haltung: 'stolz', yaw: -.45, z: .92, y: 2, ziehen: true, dreh: dreh };
+    for (var k in a) l[k] = a[k];
+    if (it && it.kind === 'Kosmetik') { l[FELD[it.slot]] = it.id; if (it.slot === 'hat') { o.z = .84; o.y = 3; } if (it.slot === 'back') { o.yaw = 2.7; o.cape = null; } if (it.slot === 'face') { o.z = .6; o.y = 9; } }
+    if (it && it.kind === 'Cape') { l.wings = null; o.cape = it.id.slice(2); o.yaw = 2.75; o.z = .8; o.haltung = 'ruhig'; }
+    if (it && it.kind === 'Emote') { o.emote = it.id.slice(2); o.z = 1.02; }
+    o.teile = teile(l); var st = $('#shopStage'); buehne(st, u, l);
+    var farbe = it && it.kind === 'Namensfarbe', w = $('#shopWort'); w.removeAttribute('style'); if (farbe) st.style.setProperty('--b', '#1d1b18');
+    wort(w, farbe ? (S.me ? S.me.name : it.name) : it ? it.name.toUpperCase() : 'SHOP', 92); if (farbe) w.style.cssText += ';' + nameStil(it);
+    F.zeig($('#shopFig'), mann(u, o));
   }
   function renderShop() {
     if (!CAT) return;
@@ -111,28 +161,34 @@
     $('#catEvent').hidden = !S.event;
     if (shopCat === 'event' && !S.event) shopCat = 'special';
     $('#catEvent').textContent = S.event ? S.event.name : 'Event';
-    $$('#shopCats button').forEach(function (b) { b.classList.toggle('a', b.dataset.cat === shopCat); });
+    $$('#shopCats button').forEach(function (b) { var an = b.dataset.cat === shopCat; if (an && !b.classList.contains('a')) b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.clientWidth / 2 + b.offsetWidth / 2; b.classList.toggle('a', an); });
     $('#shopNote').textContent = shopCat === 'event' ? 'Event-Preise gelten beim Kauf im Launcher (Shop → Event). Hier siehst du, was es gibt.'
       : shopCat === 'album' ? 'Sammle alle Teile einer Reihe. Ist ein Album voll, holst du den Bonus im Launcher ab (Shop → Album).'
       : 'Bezahlt wird mit deinen Kristallen im Spiel. Der Kauf kommt beim nächsten Spielstart an.';
-    if (shopCat === 'album') return renderAlbums();
+    if (shopCat === 'album') { $('#kaufen').hidden = true; return renderAlbums(); }
     var list = CAT.filter(inCat);
     if (!list.length) {
       var msg = shopCat === 'mine' ? (S.me && S.me.owned ? 'Du hast noch nichts gekauft.' : 'Starte einmal den Launcher, dann siehst du hier deine Sachen.') : 'Hier gibt es noch nichts.';
-      $('#shopGrid').innerHTML = '<div class="empty">' + msg + '</div>';
+      $('#shopGrid').innerHTML = '<div class="empty">' + msg + '</div>'; $('#kaufen').hidden = true;
       return;
     }
+    if (!wahl || list.indexOf(wahl) < 0) { wahl = list.filter(function (x) { return x.id === 'k_ritterhelm'; })[0] || list[0]; anprobe(); }
     $('#shopGrid').innerHTML = list.map(function (it) {
-      var ev = shopCat === 'event' ? eventItem(it.id) : null;
-      var btn = owned(it.id) ? '<button class="btn own" disabled>Gekauft</button>'
-        : pending(it.id) ? '<button class="btn wait" data-cancel="' + esc(it.id) + '">Unterwegs · zurück</button>'
-        : ev ? '<button class="btn wait" disabled>' + ev.price.toLocaleString('de-DE') + ' <i class="gemi"></i> im Launcher</button>'
-        : '<button class="btn" data-buy="' + esc(it.id) + '">' + it.price.toLocaleString('de-DE') + ' <i class="gemi"></i></button>';
-      var g = getGoal(), canGoal = !owned(it.id) && !pending(it.id) && !ev && it.price && !it.pro;
-      if (canGoal) btn += '<button class="gl' + (g && g.id === it.id ? ' on' : '') + '" data-goal="' + esc(it.id) + '">' + (g && g.id === it.id ? 'Dein Sparziel' : 'Als Sparziel') + '</button>';
-      var sub = it.kind === 'Emote' ? (it.special ? 'Special-Emote' : it.walk ? 'Lauf-Emote' : 'Emote') : it.kind === 'Kosmetik' ? (SLOT[it.slot] || 'Kosmetik') : it.kind;
-      return '<div class="sitem"><div class="pic">' + pic(it) + '</div><b>' + esc(it.name) + '</b><small>' + esc(sub) + '</small>' + btn + '</div>';
+      var z = owned(it.id) ? 'Gekauft' : pending(it.id) ? 'Unterwegs' : (shopCat === 'event' ? eventItem(it.id).price : it.price).toLocaleString('de-DE');
+      return '<button class="sitem' + (it === wahl ? ' a' : '') + (owned(it.id) ? ' hat' : '') + '" data-item="' + esc(it.id) + '" aria-label="' + esc(it.name) + ', ' + z + '" aria-pressed="' + (it === wahl) + '"><span class="pic' + (it.kind === 'Namensfarbe' ? ' namen' : '') + '">' + pic(it) + '</span><small>' + z + '</small></button>';
     }).join('');
+    renderKauf();
+  }
+  function renderKauf() {
+    var it = wahl, box = $('#kaufen'); box.hidden = !it || shopCat === 'album'; if (box.hidden) return;
+    var ev = shopCat === 'event' ? eventItem(it.id) : null, g = getGoal(), habe = S.me && S.me.crystals != null ? S.me.crystals : null, fehlt = habe != null && it.price > habe ? it.price - habe : 0, ziel = g && g.id === it.id;
+    var sub = it.kind === 'Emote' ? (it.special ? 'Special-Emote' : it.walk ? 'Lauf-Emote' : 'Emote') : it.kind === 'Kosmetik' ? (SLOT[it.slot] || 'Kosmetik') : it.kind, btn;
+    if (owned(it.id)) btn = '<button class="btn" disabled>Gehört dir</button>';
+    else if (pending(it.id)) btn = '<button class="btn ghost" data-cancel="' + esc(it.id) + '">Zurücknehmen</button>';
+    else if (ev) btn = '<button class="btn" disabled>Im Launcher kaufen</button>';
+    else if (fehlt && !it.pro) btn = '<button class="btn" data-goal="' + esc(it.id) + '">' + (ziel ? 'Sparziel entfernen' : 'Als Sparziel') + '</button>';
+    else btn = '<button class="btn" data-buy="' + esc(it.id) + '">' + it.price.toLocaleString('de-DE') + ' <i class="gemi"></i> Kaufen</button>';
+    box.innerHTML = '<div><b>' + esc(it.name) + '</b><small>' + (owned(it.id) ? sub : pending(it.id) ? 'Kommt beim nächsten Spielstart an' : fehlt ? 'Dir fehlen noch ' + fehlt.toLocaleString('de-DE') : sub) + '</small></div>' + btn;
   }
   function renderAlbums() {
     if (!ALBUMS) { $('#shopGrid').innerHTML = '<div class="empty">Lädt …</div>'; return; }
@@ -153,14 +209,20 @@
   function renderGoal() {
     var g = getGoal(), box = $('#goalBox'); if (!box) return;
     if (g && owned(g.id)) { setGoal(null); toast('Sparziel „' + g.name + '“ geschafft!'); return; }
-    if (!g) { box.innerHTML = '<button class="link" data-go="shop">Sparziel festlegen</button><span class="muted small"> – such dir im Shop ein Wunsch-Item aus.</span>'; return; }
+    $('#goalWrap').hidden = !g; if (!g) return;
     var have = S.me && S.me.crystals != null ? S.me.crystals : 0, pc = Math.min(100, Math.round(have / g.price * 100));
     box.innerHTML = '<div class="gtop"><b>Sparziel: ' + esc(g.name) + '</b><span>' + have.toLocaleString('de-DE') + ' / ' + g.price.toLocaleString('de-DE') + '</span></div>' +
       '<div class="meter" style="margin:0"><i style="width:' + pc + '%"></i></div>' +
-      '<div class="x">' + (have >= g.price ? 'Genug Kristalle – du kannst es dir holen!' : 'Noch ' + (g.price - have).toLocaleString('de-DE') + ' Kristalle') + '</div>';
+      '<div class="x">' + (have >= g.price ? 'Genug Kristalle, du kannst es dir holen!' : 'Noch ' + (g.price - have).toLocaleString('de-DE') + ' Kristalle') + '</div>';
   }
-  $('#shopCats').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; shopCat = b.dataset.cat; renderShop(); });
+  $('#shopCats').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; shopCat = b.dataset.cat; wahl = null; renderShop(); });
   $('#shopGrid').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-item]'); if (!b) return;
+    wahl = CAT.filter(function (x) { return x.id === b.dataset.item; })[0]; anprobe(true);
+    $$('#shopGrid .sitem').forEach(function (x) { var an = x === b; x.classList.toggle('a', an); x.setAttribute('aria-pressed', an); }); renderKauf();
+  });
+  $('#albumBtn').addEventListener('click', function () { shopCat = 'album'; go('shop'); });
+  $('#kaufen').addEventListener('click', function (e) {
     var b = e.target.closest('[data-buy]'), c = e.target.closest('[data-cancel]'), gl = e.target.closest('[data-goal]');
     if (gl) {
       var gi = CAT.filter(function (x) { return x.id === gl.dataset.goal; })[0]; if (!gi) return;
@@ -177,7 +239,7 @@
       b.disabled = true;
       api('/shop/buy', { id: it.id }).then(function () {
         S.me.pending = (S.me.pending || []).concat([it.id]);
-        toast('Gekauft – kommt beim nächsten Spielstart an');
+        toast('Gekauft! Kommt beim nächsten Spielstart an.');
         renderShop();
       }).catch(function (er) { b.disabled = false; toast((er && er.message) || 'Ging nicht'); });
     }
@@ -229,7 +291,7 @@
   function loadSelf() {
     return api('/self', {}).then(function (me) {
       S.me = me;
-      $('#hello').textContent = 'Hey ' + me.name;
+      store.set('name', me.name); if (current === 'home') zeigStart(); holLooks([me.uuid]).then(function () { if (current === 'home') zeigStart(); if (current === 'shop' && wahl) anprobe(); if (current === 'profile') renderProfile(); });
       renderGoal(); renderYear(me.year);
       $('#meHead').src = head(me.uuid, 84);
       $('#gems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
@@ -248,46 +310,48 @@
     var pc = (S.me && S.me.pc) || { online: false }, btn = $('#playBtn');
     if (remote) return;
     var ing = pc.online && pc.status === 'ingame';
-    $('#pcState').innerHTML = '<span class="dot ' + (ing ? 'ingame' : pc.online ? 'on' : '') + '"></span>' + (ing ? 'Spielt' : pc.online ? 'Launcher offen' : 'Offline');
-    $('#pcHint').textContent = ing ? (pc.server ? 'Du spielst gerade auf ' + pc.server + '.' : 'Minecraft läuft gerade auf deinem PC.')
-      : pc.online ? 'Ein Tipp, und Minecraft startet auf deinem PC – mit der zuletzt gewählten Version.'
-      : 'Öffne den THHO Client am PC und melde dich an, dann kannst du das Spiel von hier starten.';
-    btn.disabled = !pc.online || ing; btn.classList.toggle('go', pc.online && !ing);
-    btn.textContent = ing ? 'Läuft schon' : 'Spiel am PC starten';
+    btn.disabled = !pc.online || ing; btn.classList.toggle('laeuft', !!ing);
+    $('#playTxt').textContent = ing ? 'Du spielst gerade' : 'Spielen';
+    $('#pcHint').textContent = ing ? (pc.server ? 'Auf ' + pc.server : 'Minecraft läuft auf deinem PC.') : pc.online ? 'Dein PC ist an. Ein Tipp startet Minecraft dort.' : 'Öffne den THHO Client am PC, dann startest du das Spiel von hier.';
+  }
+  function schritt(n, titel, txt) {
+    [1, 2, 3].forEach(function (i) { var e = $('#st' + i); e.className = i < n ? 'ok' : i === n ? 'jetzt' : ''; });
+    if (titel) $('#startT').textContent = titel; $('#startTxt').textContent = txt || '';
   }
   $('#playBtn').addEventListener('click', function () {
-    var btn = $('#playBtn'); btn.disabled = true; btn.textContent = 'Wird gesendet …';
+    var btn = $('#playBtn'); btn.disabled = true; $('#startSeite').hidden = false;
+    schritt(1, 'Minecraft startet.', 'Wird gesendet …');
     api('/remote/play', {}).then(function (r) {
-      remote = { id: r.id, t0: Date.now() };
-      btn.textContent = 'Warte auf deinen PC …'; $('#pcHint').textContent = 'Der Launcher holt den Befehl in den nächsten Sekunden ab.';
+      remote = { id: r.id, t0: Date.now() }; schritt(2, null, 'Dein PC holt den Befehl gleich ab.');
+      var done = function () { remote = null; loadSelf().catch(renderPc); };
       var tick = function () {
         if (!remote) return;
         api('/remote/status', { id: remote.id }).then(function (s) {
-          if (s.ack) { toast(s.ack.msg || (s.ack.ok ? 'Minecraft startet' : 'Ging nicht')); return done(); }
-          if (Date.now() - remote.t0 > 45000) { toast(s.waiting ? 'Dein PC hat nicht reagiert – ist der Launcher offen?' : 'Keine Antwort vom PC'); return done(); }
-          setTimeout(tick, 3000);
-        }).catch(function () { done(); });
+          if (s.ack) { if (s.ack.ok) schritt(4, 'Minecraft startet.', s.ack.msg || 'Viel Spaß!'); else schritt(3, 'Das ging nicht.', s.ack.msg || 'Dein PC konnte das Spiel nicht starten.'); return done(); }
+          if (Date.now() - remote.t0 > 45000) { schritt(s.waiting ? 2 : 3, 'Keine Antwort.', s.waiting ? 'Dein PC hat nicht reagiert. Ist der Launcher offen?' : 'Der PC hat sich nicht zurückgemeldet.'); return done(); }
+          if (!s.waiting) schritt(3);
+          setTimeout(tick, 2000);
+        }).catch(function (e) { schritt(2, 'Keine Verbindung.', e.message); done(); });
       };
-      var done = function () { remote = null; loadSelf().catch(renderPc); };
-      setTimeout(tick, 3000);
-    }).catch(function (e) { toast(e.message); remote = null; renderPc(); });
+      setTimeout(tick, 2000);
+    }).catch(function (e) { schritt(1, 'Das ging nicht.', e.message); remote = null; renderPc(); });
   });
   function bonusAmount(streak) { return 20 + (Math.min(7, streak) - 1) * 5; }
   function renderBonus() {
-    var b = (S.me && S.me.bonus) || { today: false, streak: 0 };
-    var shown = b.today ? b.streak : b.streak; // abgeholte Tage
-    $('#streak').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return '<i class="' + (i <= shown ? 'ok' : '') + '">' + i + '</i>'; }).join('');
-    $('#streakTxt').textContent = shown ? 'Tag ' + shown + ' von 7' : '';
-    var next = b.today ? Math.min(7, b.streak + 1) : Math.min(7, b.streak + 1);
-    var btn = $('#bonusBtn');
-    if (b.today) { btn.disabled = true; btn.textContent = 'Morgen +' + bonusAmount(next); }
-    else { btn.disabled = false; btn.innerHTML = '+' + bonusAmount(next) + ' <i class="gemi"></i>'; }
+    var b = (S.me && S.me.bonus) || { today: false, streak: 0 }, n = bonusAmount(Math.min(7, b.streak + 1)), btn = $('#bonusBtn');
+    $('#streak').innerHTML = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return '<i class="' + (i <= b.streak ? 'ok' : '') + '">' + i + '</i>'; }).join('');
+    $('#bonusKurz').innerHTML = b.today ? 'Bonus geholt' : 'Bonus: ' + n + ' <i class="gemi"></i>'; $('#bonusOpen').classList.toggle('neu', !b.today);
+    $('#streakTxt').textContent = b.today ? 'Tag ' + b.streak + ' von 7' : 'Jetzt abholen';
+    $('#bonusZahl').textContent = '+' + (b.today ? bonusAmount(b.streak) : n);
+    $('#bonusTxt').textContent = b.today ? 'Abgeholt! Kommt beim nächsten Spielstart an. Morgen gibt es ' + n + '.' : 'Kristalle, einmal am Tag. Komm jeden Tag wieder, dann wird es mehr.';
+    btn.disabled = !!b.today; btn.textContent = b.today ? 'Bis morgen' : 'Abholen';
   }
+  $('#bonusOpen').addEventListener('click', function () { $('#bonusSeite').hidden = false; });
   $('#bonusBtn').addEventListener('click', function () {
     var btn = $('#bonusBtn'); btn.disabled = true;
     api('/bonus', {}).then(function (r) {
       if (r.already) toast('Heute schon abgeholt – morgen wieder!');
-      else toast('+' + r.amount + ' Kristalle! Sie kommen beim nächsten Spielstart an.');
+      else { $('#bonusZahl').classList.add('hops'); toast('+' + r.amount + ' Kristalle! Sie kommen beim nächsten Spielstart an.'); }
       S.me.bonus = { today: true, streak: r.streak };
       renderBonus();
     }).catch(function (e) { toast(e.message); btn.disabled = false; });
@@ -306,7 +370,7 @@
     var d = Math.round(h / 24); return d === 1 ? 'gestern' : 'vor ' + d + ' Tagen';
   }
   function loadHome() {
-    $('#today').textContent = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+    zeigStart();
     loadSelf().catch(function (e) { toast(e.message); });
     api('/announce/current').then(function (r) {
       var a = r.announce; $('#announce').hidden = !a;
@@ -370,26 +434,32 @@
     $('#yrGrid').innerHTML = cells.map(function (c) { return '<div><b>' + esc(c[0]) + '</b><small>' + esc(c[1]) + '</small></div>'; }).join('');
   }
   // ---------- Bestenliste ----------
-  var topRange = 'week';
+  var topRange = 'week', podKey = '';
+  function podest(p, me) {
+    var key = p.map(function (x) { return x.uuid + hours(x.ms); }).join(); if (key === podKey) return; podKey = key;
+    $('#podest').innerHTML = [1, 0, 2].map(function (i) { var x = p[i]; if (!x) return '<div></div>'; return '<div class="pl p' + (i + 1) + (x.uuid === me ? ' ich' : '') + '"><span>' + esc(x.uuid === me ? 'Du' : x.name) + '</span><canvas class="fig" data-u="' + esc(x.uuid) + '"></canvas><div><b>' + (i + 1) + '</b><small>' + hours(x.ms) + '</small></div></div>'; }).join('');
+    holLooks(p.map(function (x) { return x.uuid; })).then(function () { $$('#podest canvas').forEach(function (c, i) { F.zeig(c, mann(c.dataset.u, { haltung: i === 1 ? 'winken' : 'stolz', yaw: [.35, -.1, -.35][i], z: .98, y: 3 })); }); });
+  }
   function loadTop() {
     $$('#topRange button').forEach(function (b) { b.classList.toggle('a', b.dataset.range === topRange); });
     if (!$('#topList').children.length) $('#topList').innerHTML = '<div class="empty">Lädt …</div>';
     api('/leaderboard?range=' + topRange).then(function (r) {
       var me = S.me ? S.me.uuid : store.get('uuid'), p = r.players || [];
-      $('#topList').innerHTML = p.length ? p.map(function (x) {
+      podest(p.slice(0, 3), me);
+      $('#topList').innerHTML = p.length ? p.slice(3).map(function (x) {
         return '<div class="item' + (x.uuid === me ? ' me' : '') + '"><span class="rank">' + x.rank + '</span><img class="av sm" src="' + head(x.uuid, 40) + '" alt=""><div class="info"><b>' + esc(x.name) + '</b>' +
-          (x.pro ? ' <span class="badge">PRO</span>' : '') + '<small>' + (x.online ? '<span class="dot on"></span>online' : (x.uuid === me ? 'Du' : '&nbsp;')) + '</small></div><span class="hrs">' + hours(x.ms) + '</span></div>';
+          (x.pro ? ' <span class="badge">PRO</span>' : '') + '<small>' + (x.online ? '<span class="dot on"></span>online' : (x.uuid === me ? 'Du' : '')) + '</small></div><span class="hrs">' + hours(x.ms) + '</span></div>';
       }).join('') : '<div class="empty">Noch niemand in der Liste.</div>';
     }).catch(function (e) { $('#topList').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
   }
-  $('#topRange').addEventListener('click', function (e) { var b = e.target.closest('[data-range]'); if (!b) return; topRange = b.dataset.range; $('#topList').innerHTML = ''; loadTop(); });
+  $('#topRange').addEventListener('click', function (e) { var b = e.target.closest('[data-range]'); if (!b) return; topRange = b.dataset.range; loadTop(); });
   function renderHomeFriends() {
-    var all = S.friends.friends || [], on = all.filter(function (f) { return f.online; });
-    $('#onCount').textContent = on.length + ' / ' + all.length;
-    $('#liveList').innerHTML = on.length ? on.slice(0, 4).map(function (f) {
-      return '<div class="row" data-chat="' + esc(f.uuid) + '"><img class="av sm" src="' + head(f.uuid, 40) + '" alt=""><div><b>' + esc(f.name) + '</b><small><span class="dot ' + dotClass(f) + '"></span>' + esc(statusText(f)) + '</small></div></div>';
-    }).join('') + (on.length > 4 ? '<div class="row"><small>und ' + (on.length - 4) + ' weitere</small></div>' : '')
-      : '<div class="empty">' + (all.length ? 'Gerade ist keiner deiner Freunde online.' : 'Noch keine Freunde – füge jemanden hinzu.') + '</div>';
+    var all = S.friends.friends || [], on = all.filter(function (f) { return f.online; }), n = on.map(function (f) { return f.name; });
+    $('#onCount').textContent = on.length === 1 ? '1 Freund da' : on.length ? on.length + ' Freunde da' : 'Freunde';
+    $('#liveNames').textContent = n.length ? n.slice(0, 2).join(', ') + (n.length > 2 ? ' und mehr' : '') : all.length ? 'Gerade niemand da' : 'Jemanden hinzufügen';
+    $('#liveList').innerHTML = on.length ? '<h3>Schon online</h3>' + on.slice(0, 2).map(function (f) {
+      return '<div class="item" data-chat="' + esc(f.uuid) + '"><img class="av" src="' + head(f.uuid, 64) + '" alt=""><div class="info"><b>' + esc(f.name) + '</b><small>' + esc(statusText(f)) + '</small></div></div>';
+    }).join('') : '';
   }
 
   // ---------- Freunde ----------
@@ -405,7 +475,31 @@
     if (!S.friends) $('#friendList').innerHTML = '<div class="empty">Lädt …</div>';
     loadFriendsData().then(renderFriends).catch(function (e) { $('#friendList').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
   }
+  // Lobby: du vorne, bis zu 5 Freunde dahinter. x = Mitte in %, u = Abstand von unten, h = Höhe
+  var PLATZ = { 0: [], 1: [[74, 96, 230]], 2: [[20, 128, 200], [80, 128, 200]], 3: [[17, 128, 190], [50, 212, 168], [83, 128, 190]], 4: [[15, 96, 190], [35, 184, 170], [66, 184, 170], [86, 96, 190]], 5: [[14, 84, 185], [27, 186, 165], [50, 226, 160], [73, 186, 165], [86, 84, 185]] };
+  var lobbyKey = '';
+  function lobby(on) {
+    var u = mich(), l = on.slice(0, 5), key = u + l.map(function (f) { return f.uuid; }).join(), P = PLATZ[l.length];
+    $('#lobbyT').textContent = on.length === 1 ? 'Ein Freund ist da' : on.length ? on.length + ' Freunde sind da' : 'Gerade ist niemand da';
+    if (key !== lobbyKey) {
+      lobbyKey = key;
+      var steh = function (id, name, p, ich) { return '<button class="st' + (ich ? ' ich' : '') + '"' + (ich ? ' data-go="profile"' : ' data-freund="' + esc(id) + '"') + ' style="left:' + p[0] + '%;bottom:' + p[1] + 'px"><span>' + esc(name) + '</span><canvas class="fig" data-u="' + esc(id) + '" style="height:' + p[2] + 'px;width:' + Math.round(p[2] * .72) + 'px"></canvas></button>'; };
+      $('#lobbyF').innerHTML = l.map(function (f, i) { return steh(f.uuid, f.name, P[i]); }).join('') + steh(u, 'Du', l.length === 1 ? [30, 60, 240] : [50, 14, l.length % 2 ? 196 : 232], true);
+    }
+    holLooks(l.map(function (f) { return f.uuid; }).concat(u)).then(function () {
+      $$('#lobbyF canvas').forEach(function (c, i) { var id = c.dataset.u; F.zeig(c, mann(id, { haltung: id === u ? 'winken' : i % 2 ? 'stolz' : 'ruhig', yaw: id === u ? -.3 : i < l.length / 2 ? .3 : -.3, z: .96, y: 3 })); });
+    });
+  }
+  function zeigFreund(uuid) {
+    var f = ((S.friends && S.friends.friends) || []).filter(function (x) { return x.uuid === uuid; })[0]; if (!f) return;
+    go('friend'); buehne($('#frStage'), uuid); wort($('#frWort'), f.name.toUpperCase(), 120);
+    $('#frStatus').textContent = statusText(f); $('#frZeit').textContent = f.stats && f.stats.week ? 'Diese Woche ' + hours(f.stats.week) + ' gespielt' : '';
+    $('#frChat').textContent = f.name + ' schreiben'; $('#frChat').onclick = function () { openChat(uuid); };
+    holLooks([uuid]).then(function () { buehne($('#frStage'), uuid); F.zeig($('#frFig'), mann(uuid, { haltung: 'stolz', yaw: -.4, z: .92, y: 2, dreh: true })); });
+  }
+  $('#lobby').addEventListener('click', function (e) { var b = e.target.closest('[data-freund]'); if (b) zeigFreund(b.dataset.freund); });
   function renderFriends() {
+    lobby((S.friends.friends || []).filter(function (f) { return f.online; }));
     var d = S.friends, inc = d.incoming || [], out = d.outgoing || [];
     var req = inc.map(function (r) {
       return '<div class="item"><img class="av sm" src="' + head(r.uuid, 40) + '" alt=""><div class="info"><b>' + esc(r.name) + '</b><small>möchte dein Freund sein</small></div>' +
@@ -440,7 +534,8 @@
   function openChat(uuid) {
     var f = ((S.friends && S.friends.friends) || []).filter(function (x) { return x.uuid === uuid; })[0]; if (!f) return;
     S.chat = { uuid: uuid, last: '' };
-    $('#chatName').textContent = f.name; $('#chatStatus').textContent = statusText(f); $('#chatHead').src = head(uuid, 40);
+    $('#chatName').textContent = f.name; $('#chatStatus').textContent = statusText(f);
+    holLooks([uuid]).then(function () { F.zeig($('#chatFig'), mann(uuid, { yaw: -.35, z: .5, y: 11 })); });
     $('#msgs').innerHTML = '<div class="empty">Lädt …</div>';
     go('chat'); S.chat = { uuid: uuid, last: '' };
     loadChat();
@@ -475,9 +570,10 @@
   // ---------- Profil ----------
   function renderProfile() {
     var me = S.me || { name: store.get('name'), uuid: store.get('uuid') };
-    $('#profHead').src = head(me.uuid, 128); $('#profName').textContent = me.name || '';
+    F.zeig($('#ichFig'), mann(me.uuid, { haltung: 'stolz', yaw: -.45, z: .9, y: 2 })); $('#profZeit').textContent = me.stats ? hours(me.stats.total) : '–'; if (S.token && !S.invite) loadInvite();
+    $('#profName').textContent = me.name || '';
     $('#profPro').hidden = !me.pro;
-    $('#profGems').textContent = me.crystals == null ? '' : me.crystals.toLocaleString('de-DE') + ' Kristalle';
+    $('#profGems').textContent = me.crystals == null ? '–' : me.crystals.toLocaleString('de-DE');
     setLook(store.get('look') || 'schwarz');
     renderNotif();
     var ios = /iPhone|iPad/.test(navigator.userAgent), standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
