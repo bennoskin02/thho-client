@@ -1,6 +1,6 @@
 // THHO-App: App-Hülle zwischenspeichern, damit sie schnell startet (Cache-Name bekommt beim Website-Bau die Version). Daten kommen immer frisch vom Server.
-const CACHE = 'thho-app-2908376c3a18', AUTH = 'thho-auth';
-const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'gem.svg', 'icon-192.png', 'poppins-regular.woff', 'poppins-medium.woff', 'poppins-bold.woff'];
+const CACHE = 'thho-app-5a1ebdf4f46e', AUTH = 'thho-auth';
+const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'figuren.js', 'gem.svg', 'icon-192.png', 'poppins-regular.woff', 'poppins-medium.woff', 'poppins-bold.woff'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== AUTH).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
