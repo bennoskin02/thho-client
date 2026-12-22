@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-15T22:38:09.949Z",
+  "updated": "2026-12-22T21:37:39.179Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,24 +11,24 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.22",
-    "tag": "v1.11.22",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-Setup-1.11.22.exe",
-    "size": 170823866,
-    "notes": "**Glücksrad, Sammel-Album, Events und Englisch**\n\n- Glücksrad und Sammel-Album im Shop – plus Sparziel für dein Wunsch-Item\n- Events mit eigenem Event-Shop, Freunde einladen und gemeinsam Kristalle bekommen\n- Jahresrückblick, Mod-Empfehlungen, Design nach Tageszeit und Launcher auf Englisch",
-    "date": "2026-12-11T21:16:30.487Z",
+    "version": "1.11.23",
+    "tag": "v1.11.23",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-Setup-1.11.23.exe",
+    "size": 122171226,
+    "notes": "**Neue Kosmetik, Erfolge und schärfere Capes**\n\n- Hüte, Masken, Flügel und Rückenteile komplett neu gestaltet – mit richtigen Formen und mehr Details\n- Erfolge unter Spielzeit – jeder gibt einmal Kristalle\n- Capes viel schärfer (bis 4096 Pixel), animierte Capes ruckeln nicht mehr\n- Meldung, wenn ein Freund online geht – mit einem Klick beitreten; Spiel per Handy-App am PC starten",
+    "date": "2026-12-22T20:57:00.588Z",
     "linux": {
-      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-linux.tar.gz",
-      "size": 193646519
+      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-linux.tar.gz",
+      "size": 145859891
     },
     "mac": {
       "arm64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-mac-arm64.zip",
-        "size": 186496983
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-mac-arm64.zip",
+        "size": 138734072
       },
       "x64": {
-        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.22/THHO-Client-1.11.22-mac-x64.zip",
-        "size": 191621329
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-mac-x64.zip",
+        "size": 143858418
       }
     }
   },
