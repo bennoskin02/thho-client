@@ -655,7 +655,7 @@
       api('/admin/act', { to: to, kind: 'kick', arg: why }).then(function () { toast(name + ' wird gekickt'); }).catch(function (x) { toast(x.message); });
     } else {
       var reason = prompt(name + ' für 1 Tag sperren – Grund:', ''); if (reason === null) return;
-      api('/admin/ban', { to: to, minutes: 1440, reason: reason }).then(function () { toast(name + ' ist 1 Tag gesperrt'); loadAdmin(); }).catch(function (x) { toast(x.message); });
+      api('/admin/ban', { to: to, minutes: 1440, reason: reason, ip: false }).then(function () { toast(name + ' ist 1 Tag gesperrt'); loadAdmin(); }).catch(function (x) { toast(x.message); });
     }
   });
   $('#anSend').addEventListener('click', function () {
