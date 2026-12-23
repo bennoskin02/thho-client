@@ -23,9 +23,11 @@
   const partCache = new WeakMap();
   // Blockbench-Modelle: Texturen einmal vorladen (cosmetics/<datei>.png), danach sofort zeichnen
   const TEX = new Map();
+  /** Hochaufgelöste Bilder (Capes, Schilde) glatt verkleinern statt einzelne Pixel zu überspringen. */
+  const weich = t => { t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; };
   const texReady = Promise.all([...new Set(Object.values(window.THHO_COSMETICS?.items || {}).flatMap(it => (it.parts || []).map(p => p.tex).filter(Boolean)))].map(name => new Promise(res => {
     const img = new Image();
-    img.onload = () => { const t = new THREE.Texture(img); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.needsUpdate = true; TEX.set(name, t); res(); };
+    img.onload = () => { const t = new THREE.Texture(img); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; if (img.width >= 512) weich(t); t.flipY = false; t.needsUpdate = true; TEX.set(name, t); res(); };
     img.onerror = () => res();
     img.src = window.THHO_BILDER.tex[name];
   })));
@@ -236,6 +238,7 @@
       if (!img) return;
       const frames = Math.max(1, Math.round(img.height / (img.width / 2)));
       const tex = new THREE.Texture(img); tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+      if (img.width > 128) weich(tex);
       tex.repeat.set(1, 1 / frames); tex.offset.set(0, 1 - 1 / frames);
       const g = skinBox(10, 16, 1, 0, 0, 64, 32, 0, false);
       const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex }));
