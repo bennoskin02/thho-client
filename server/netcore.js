@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 29;
+const VERSION = 30;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -19,6 +19,11 @@ function memoryStore() {
     async get(k) { const e = m.get(k.join('/')); if (!e) return null; if (e.exp && e.exp < Date.now()) { m.delete(k.join('/')); return null; } return e.v; },
     async set(k, v, ttl) { m.set(k.join('/'), { v, exp: ttl ? Date.now() + ttl : 0 }); },
     async many(keys) { return Promise.all(keys.map(k => this.get(k))); },
+    async del(k) { m.delete(k.join('/')); },
+    async delAll(prefix) { const pre = prefix.join('/') + '/'; for (const k of [...m.keys()]) if (k.startsWith(pre)) m.delete(k); },
+    async add(k, v) { if (await this.get(k) !== null) return false; await this.set(k, v); return true; },
+    async count(prefix) { return (await this.list(prefix, 1e9)).length; },
+    async starts(prefix, s, limit) { const pre = prefix.join('/') + '/' + s, out = []; for (const [k, e] of m) if (k.startsWith(pre) && (!e.exp || e.exp > Date.now())) out.push(e.v); return out.slice(0, limit); },
     async list(prefix, limit = 5000) { const pre = prefix.join('/') + '/', out = []; for (const [k, e] of [...m].sort((a, b) => a[0] < b[0] ? -1 : 1)) if (k.startsWith(pre) && (!e.exp || e.exp > Date.now())) out.push(e.v); return out.slice(-limit); },
   };
 }
@@ -28,6 +33,11 @@ async function kvStore() {
     kind: 'kv',
     async get(k) { return (await kv.get(k)).value ?? null; },
     async set(k, v, ttl) { await kv.set(k, v, ttl ? { expireIn: ttl } : undefined); },
+    async del(k) { await kv.delete(k); },
+    async delAll(prefix) { for await (const e of kv.list({ prefix })) await kv.delete(e.key); },
+    async add(k, v) { return (await kv.atomic().check({ key: k, versionstamp: null }).set(k, v).commit()).ok; }, // nur anlegen, nie überschreiben
+    async count(prefix) { let n = 0; for await (const _ of kv.list({ prefix })) n++; return n; },
+    async starts(prefix, s, limit) { const out = []; for await (const e of kv.list({ start: [...prefix, s], end: [...prefix, s + '\uffff'] }, { limit })) out.push(e.value); return out; },
     async many(keys) {
       const out = [];
       for (let i = 0; i < keys.length; i += 10) out.push(...(await kv.getMany(keys.slice(i, i + 10))).map(e => e.value ?? null));
@@ -49,6 +59,18 @@ async function d1Store(d1) {
     kind: 'd1',
     async get(k) { const r = await d1.prepare('SELECT v, exp FROM kv WHERE k = ?').bind(key(k)).first(); return live(r) ? dec(r.v) : null; },
     async set(k, v, ttl) { await d1.prepare('INSERT OR REPLACE INTO kv (k, v, exp) VALUES (?, ?, ?)').bind(key(k), enc(v), ttl ? Date.now() + ttl : 0).run(); },
+    async del(k) { await d1.prepare('DELETE FROM kv WHERE k = ?').bind(key(k)).run(); },
+    async delAll(prefix) { await d1.prepare('DELETE FROM kv WHERE k >= ? AND k < ?').bind(key(prefix) + '\u0001', key(prefix) + '\u0002').run(); },
+    async add(k, v) { // nur anlegen, nie überschreiben (verhindert doppelte Einträge auch bei gleichzeitigen Anfragen)
+      const r = await d1.prepare('INSERT INTO kv (k, v, exp) VALUES (?, ?, 0) ON CONFLICT(k) DO NOTHING').bind(key(k), enc(v)).run();
+      return ((r && r.meta && r.meta.changes) || 0) > 0;
+    },
+    async count(prefix) { const r = await d1.prepare('SELECT COUNT(*) AS n FROM kv WHERE k >= ? AND k < ? AND (exp = 0 OR exp > ?)').bind(key(prefix) + '\u0001', key(prefix) + '\u0002', Date.now()).first(); return (r && r.n) || 0; },
+    async starts(prefix, s, limit) {
+      const pre = key(prefix) + '\u0001' + s;
+      const { results } = await d1.prepare('SELECT v, exp FROM kv WHERE k >= ? AND k < ? ORDER BY k LIMIT ?').bind(pre, pre + '\uffff', limit).all();
+      return results.filter(live).map(r => dec(r.v));
+    },
     async many(keys) {
       if (!keys.length) return [];
       const ks = keys.map(key), out = new Map();
@@ -284,6 +306,414 @@ async function logIntrusion(store, req, me, reason) {
   }
 }
 
+// ---------------- Ränge, Banns, Creator-Codes und Protokoll ----------------
+// Schlüssel: srv|id → Server mit 6 Rängen, srvaddr|adresse → id (jede Adresse nur einmal), srvm|id|uuid → Rang eines Spielers,
+// banlog|zeit → Bann-Verlauf, alog|zeit → Admin-Protokoll, cc|CODE → Creator-Code, ccuse|CODE|uuid → nutzt ihn gerade,
+// ccever|CODE|uuid → hat ihn je aktiviert, ccof|uuid → aktueller Code eines Spielers.
+const DAY_MS = 86400_000, FOREVER = 100 * 365 * DAY_MS, RANK_SLOTS = 6, HOLDER_MAX_BAN = 43200;
+const dbError = e => { console.error('THHO-Netz', e); return fail('Der Speicher antwortet gerade nicht. Bitte gleich noch einmal versuchen.', 500); };
+const PERMS = ['assign', 'edit', 'kick', 'ban'];
+const DEFAULT_RANKS = [['Owner', '#ff5555'], ['Admin', '#ff9f43'], ['Moderator', '#4da3ff'], ['Supporter', '#3ddc97'], ['Builder', '#f5d442'], ['VIP', '#c084fc']];
+const txt = (v, n) => String(v ?? '').replace(/[<>\u00a7\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+const cleanUuid = v => { const u = String(v || '').replace(/-/g, '').toLowerCase(); return uuidOk(u) ? u : ''; };
+const nameOk = n => /^[A-Za-z0-9_]{1,16}$/.test(n || '');
+const stamp = () => String(Date.now()).padStart(14, '0') + '_' + randomToken().slice(0, 6);
+const pushInbox = async (store, to, ...items) => {
+  const box = (await store.get(['inbox', to])) || [];
+  for (const it of items) box.push({ id: randomToken().slice(0, 12), at: Date.now(), ...it });
+  await store.set(['inbox', to], box.slice(-30), 7 * DAY_MS);
+};
+/** Server-Adresse vereinheitlichen, damit „Play.Server.de:25565“ und „play.server.de“ derselbe Server sind. */
+function normAddr(a) {
+  const s = String(a || '').trim().toLowerCase().replace(/:25565$/, '').replace(/\.$/, '');
+  return /^[a-z0-9_-]+(\.[a-z0-9_-]+)*(:\d{1,5})?$/.test(s) && s.length <= 80 ? s : '';
+}
+const rankIsSet = r => !!(r && r.name);
+/** Kurzer Zwischenspeicher: /q läuft alle paar Sekunden pro Spieler. Eigene Änderungen leeren ihn sofort. */
+let srvCache = new Map();
+async function serverByAddr(store, addr) {
+  const c = srvCache.get(addr);
+  if (c && Date.now() - c.t < 3000) return c.v;
+  const id = await store.get(['srvaddr', addr]);
+  const v = id ? await store.get(['srv', id]) : null;
+  if (srvCache.size > 500) srvCache = new Map();
+  srvCache.set(addr, { t: Date.now(), v });
+  return v;
+}
+async function alog(store, me, act, d = {}) {
+  await store.set(['alog', stamp()], { at: Date.now(), by: me.name, byUuid: me.uuid, act, ...d }, 365 * DAY_MS);
+}
+async function activeBan(store, uuid) { const b = await store.get(['ban', uuid]); return b && b.until > Date.now() ? b : null; }
+/** Spieler-Suche über alle, die je im THHO Client waren – auch offline. Eindeutig über die UUID. */
+async function findPlayers(store, q) {
+  const all = await allPlayers(store), byId = new Map(all.map(v => [v.uuid, v]));
+  const id = cleanUuid(q);
+  const row = (v, was) => ({ uuid: v.uuid, name: v.name, online: !!(v.seen && Date.now() - v.seen < 150_000), seen: v.seen || 0, server: v.server || null, pro: !!v.pro, ...(was ? { was } : {}) });
+  if (id) {
+    const v = byId.get(id) || await store.get(['p', id]);
+    if (v && v.name) return [row({ ...v, uuid: id })];
+    const old = (await store.get(['iplog', id])) || (await store.get(['banname', id]));
+    return old && old.name ? [row({ uuid: id, name: old.name, seen: old.at || 0 })] : [];
+  }
+  const s = String(q || '').trim().toLowerCase();
+  if (!s) return [...all].sort((a, b) => (b.seen || 0) - (a.seen || 0)).slice(0, 40).map(v => row(v));
+  if (!/^[a-z0-9_]{1,16}$/.test(s)) return [];
+  const out = new Map();
+  for (const v of all) if (v.name.toLowerCase().includes(s)) out.set(v.uuid, row(v));
+  // Namens-Verzeichnis: auch Spieler, die lange nicht da waren oder inzwischen anders heißen
+  for (const n of await store.starts(['name'], s, 60)) {
+    if (!n || !n.uuid || out.has(n.uuid)) continue;
+    const v = byId.get(n.uuid);
+    out.set(n.uuid, v ? row(v, n.name) : row({ uuid: n.uuid, name: n.name, seen: n.at || 0 }));
+  }
+  const score = r => (r.name.toLowerCase() === s ? 0 : r.name.toLowerCase().startsWith(s) ? 1 : 2);
+  return [...out.values()].sort((a, b) => score(a) - score(b) || b.seen - a.seen).slice(0, 40);
+}
+/** Bekannter Name zu einer UUID (Profil, dann Startliste). */
+async function knownName(store, uuid) {
+  const v = (await store.get(['p', uuid])) || (await store.get(['iplog', uuid]));
+  return v && v.name ? v.name : '';
+}
+/** Rechte eines Spielers aus seinen Rängen: [{ id, name, rank, perms }] – Rang 0 ist der höchste. */
+async function rankRights(store, uuid) {
+  const servers = (await store.list(['srv'])).filter(s => s && s.id);
+  if (!servers.length) return [];
+  const mem = await store.many(servers.map(s => ['srvm', s.id, uuid]));
+  const out = [];
+  servers.forEach((s, i) => { const m = mem[i], r = m && s.ranks[m.rank]; if (rankIsSet(r) && r.perms.length) out.push({ id: s.id, name: s.name, rank: m.rank, perms: r.perms }); });
+  return out;
+}
+const serverView = (s, members, full) => ({ id: s.id, name: s.name, addrs: s.addrs, show: s.show, pos: s.pos, ranks: s.ranks, members, ...(full ? { at: s.at, by: s.by } : {}) });
+
+// ---------- Creator-Codes ----------
+const codeOk = c => /^[A-Z0-9_-]{2,24}$/.test(c);
+async function creatorOf(store, uuid) {
+  const cur = await store.get(['ccof', uuid]);
+  if (!cur) return null;
+  const c = await store.get(['cc', cur.code]);
+  if (!c || c.cid !== cur.cid) { await store.del(['ccof', uuid]); return null; } // Code wurde gelöscht
+  return { code: c.code, name: c.name, active: c.active };
+}
+async function creatorApi(store, req, p) {
+  const me = await who(req);
+  if (!me) return fail('Bitte neu anmelden', 401);
+  if (p === '/creator') return json({ creator: await creatorOf(store, me.uuid) });
+  if (p === '/creator/use' && req.method === 'POST') {
+    const code = String((await body(req)).code ?? '').trim().toUpperCase();
+    const cur = await store.get(['ccof', me.uuid]);
+    if (!code) {
+      if (cur) { await store.del(['ccuse', cur.code, me.uuid]); await store.del(['ccof', me.uuid]); }
+      return json({ creator: null });
+    }
+    const tries = (await store.get(['cctry', me.uuid])) || { n: 0, until: Date.now() + 10 * 60_000 };
+    if (tries.n >= 20) return fail('Zu viele Versuche – warte bitte ein paar Minuten.', 429);
+    tries.n++;
+    await store.set(['cctry', me.uuid], tries, Math.max(1000, tries.until - Date.now()));
+    const c = codeOk(code) ? await store.get(['cc', code]) : null;
+    if (!c) return fail('Diesen Creator-Code gibt es nicht.', 404);
+    if (!c.active) return fail('Dieser Creator-Code ist gerade nicht aktiv.', 409);
+    if (c.owner && c.owner.uuid === me.uuid) return fail('Deinen eigenen Code kannst du nicht benutzen.', 409);
+    if (!cur || cur.code !== code || cur.cid !== c.cid) {
+      if (cur) await store.del(['ccuse', cur.code, me.uuid]);
+      const now = Date.now();
+      await store.set(['ccof', me.uuid], { code, cid: c.cid, at: now });
+      await store.set(['ccuse', code, me.uuid], { uuid: me.uuid, name: me.name, at: now });
+      await store.add(['ccever', code, me.uuid], { uuid: me.uuid, name: me.name, at: now }); // zählt jeden Spieler nur einmal
+    }
+    return json({ creator: { code: c.code, name: c.name, active: true } });
+  }
+  return fail('Unbekannter Creator-Befehl', 404);
+}
+
+// ---------- Neue Admin-Befehle ----------
+/** ctx: { me, isAdmin, rights } – alles wird hier am Server geprüft, die Oberflächen blenden nur aus. */
+async function manageApi(store, req, p, ctx) {
+  const { me, isAdmin, rights } = ctx;
+  const post = req.method === 'POST';
+  const right = (srv, perm) => rights.find(r => r.id === srv && r.perms.includes(perm)) || null;
+  const denied = () => fail('Dafür fehlt dir das Recht.', 403);
+  const isMainAdmin = async uuid => {
+    for (const n of adminNames()) { const a = await store.get(['name', n]); if (a && a.uuid === uuid) return true; }
+    return adminNames().includes((await knownName(store, uuid)).toLowerCase());
+  };
+  /** Darf ein Rang-Inhaber gegen diesen Spieler vorgehen? Nie gegen Admins oder gleich hohe/höhere Ränge. */
+  const mayTouch = async (r, uuid) => {
+    if (uuid === me.uuid || await isMainAdmin(uuid)) return false;
+    const m = await store.get(['srvm', r.id, uuid]);
+    return !m || m.rank > r.rank;
+  };
+
+  if (p === '/admin/me') return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights });
+
+  if (p === '/admin/players') {
+    const b = post ? await body(req) : {};
+    const srv = String(b.srv || '');
+    if (!isAdmin && !(srv ? rights.some(r => r.id === srv) : rights.length)) return denied();
+    const list = await findPlayers(store, b.q);
+    const bans = await store.many(list.map(x => ['ban', x.uuid]));
+    const mem = srv ? await store.many(list.map(x => ['srvm', srv, x.uuid])) : [];
+    const now = Date.now();
+    list.forEach((x, i) => {
+      const bn = bans[i]; x.ban = bn && bn.until > now ? { until: bn.until, reason: bn.reason || '', by: bn.by || '' } : null;
+      if (srv) x.rank = mem[i] ? mem[i].rank : null;
+      if (!isAdmin) x.server = null; // Rang-Inhaber sehen nicht, wo jemand sonst spielt
+    });
+    return json({ players: list });
+  }
+
+  if (p === '/admin/servers') {
+    let all = (await store.list(['srv'])).filter(s => s && s.id);
+    if (!isAdmin) all = all.filter(s => rights.some(r => r.id === s.id));
+    const out = [];
+    for (const s of all) out.push({ ...serverView(s, await store.count(['srvm', s.id]), isAdmin), mine: rights.find(r => r.id === s.id) || null });
+    return json({ servers: out.sort((a, b) => a.name.localeCompare(b.name)), perms: PERMS });
+  }
+  if (p === '/admin/server/save' && post) {
+    const b = await body(req), now = Date.now();
+    const cur = b.id ? await store.get(['srv', String(b.id)]) : null;
+    if (b.id && !cur) return fail('Diesen Server gibt es nicht mehr.', 404);
+    const r = isAdmin ? null : cur && right(cur.id, 'edit');
+    if (!isAdmin && !r) return denied();
+    const s = cur ? { ...cur, ranks: cur.ranks.map(x => ({ ...x })) }
+      : { id: randomToken().slice(0, 12), name: '', addrs: [], show: true, pos: 'above', ranks: DEFAULT_RANKS.map(([name, color]) => ({ name, color, perms: [] })), at: now, by: me.name };
+    if (isAdmin) {
+      if ('name' in b || !cur) { s.name = txt(b.name, 32); if (!s.name) return fail('Der Server braucht einen Namen.'); }
+      if ('addrs' in b || !cur) {
+        const raw = (Array.isArray(b.addrs) ? b.addrs : []).map(x => String(x).trim()).filter(Boolean);
+        const bad = raw.find(x => !normAddr(x)); if (bad) return fail('Ungültige Adresse: ' + txt(bad, 40));
+        s.addrs = [...new Set(raw.map(normAddr))].slice(0, 10);
+        if (!s.addrs.length) return fail('Der Server braucht mindestens eine Adresse.');
+      }
+    }
+    if ('show' in b) s.show = !!b.show;
+    if ('pos' in b) { if (!['above', 'below'].includes(b.pos)) return fail('Ungültige Position'); s.pos = b.pos; }
+    if (Array.isArray(b.ranks)) {
+      // Nur mitgeschickte Ränge ändern (null = unverändert), damit sich zwei Admins nicht gegenseitig überschreiben
+      for (let i = 0; i < RANK_SLOTS; i++) {
+        const n = b.ranks[i]; if (!n || typeof n !== 'object') continue;
+        if (r && i <= r.rank) return fail('Du kannst nur Ränge unter deinem eigenen bearbeiten.', 403);
+        const o = s.ranks[i];
+        if ('name' in n) {
+          const nm = txt(n.name, 16);
+          if (!nm && o.name) { const used = (await store.list(['srvm', s.id])).filter(m => m && m.rank === i).length; if (used) return fail(`Rang „${o.name}“ haben noch ${used} Spieler. Gib ihnen zuerst einen anderen Rang.`, 409); }
+          o.name = nm;
+        }
+        if ('color' in n) { if (!HEX.test(n.color || '')) return fail('Ungültige Farbe – bitte so: #ff5555'); o.color = n.color.toLowerCase(); }
+        if ('perms' in n) { if (!isAdmin) return fail('Rechte darf nur ein Haupt-Admin ändern.', 403); o.perms = PERMS.filter(x => Array.isArray(n.perms) && n.perms.includes(x)); }
+      }
+      const names = s.ranks.map(x => x.name.toLowerCase()).filter(Boolean);
+      if (new Set(names).size !== names.length) return fail('Zwei Ränge haben denselben Namen.', 409);
+    }
+    // Jede Adresse gehört genau einem Server
+    const fresh = [];
+    for (const a of s.addrs) {
+      if (cur && cur.addrs.includes(a)) continue;
+      if (!await store.add(['srvaddr', a], s.id)) { for (const f of fresh) await store.del(['srvaddr', f]); return fail(`Die Adresse ${a} gehört schon zu einem anderen Server.`, 409); }
+      fresh.push(a);
+    }
+    if (cur) for (const a of cur.addrs) if (!s.addrs.includes(a)) await store.del(['srvaddr', a]);
+    s.edited = now;
+    await store.set(['srv', s.id], s);
+    srvCache.clear();
+    const what = cur ? ['name', 'addrs', 'show', 'pos', 'ranks'].filter(k => JSON.stringify(cur[k]) !== JSON.stringify(s[k])) : [];
+    if (!cur || what.length) await alog(store, me, cur ? 'server.edit' : 'server.new', { srv: s.id, srvName: s.name, what });
+    return json({ ok: true, server: serverView(s, await store.count(['srvm', s.id]), true) });
+  }
+  if (p === '/admin/server/delete' && post) {
+    if (!isAdmin) return denied();
+    const s = await store.get(['srv', String((await body(req)).id || '')]);
+    if (!s) return fail('Diesen Server gibt es nicht mehr.', 404);
+    for (const a of s.addrs) await store.del(['srvaddr', a]);
+    await store.delAll(['srvm', s.id]);
+    await store.del(['srv', s.id]);
+    srvCache.clear();
+    await alog(store, me, 'server.del', { srv: s.id, srvName: s.name });
+    return json({ ok: true });
+  }
+  if (p === '/admin/members' && post) {
+    const id = String((await body(req)).srv || '');
+    if (!isAdmin && !rights.some(r => r.id === id)) return denied();
+    if (!await store.get(['srv', id])) return fail('Diesen Server gibt es nicht mehr.', 404);
+    const list = (await store.list(['srvm', id])).filter(Boolean);
+    const prof = await store.many(list.map(m => ['p', m.uuid]));
+    return json({ members: list.map((m, i) => ({ uuid: m.uuid, name: (prof[i] && prof[i].name) || m.name, rank: m.rank, by: m.by, at: m.at, online: !!(prof[i] && prof[i].seen && Date.now() - prof[i].seen < 150_000) })).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)) });
+  }
+  if (p === '/admin/rank' && post) {
+    const b = await body(req), to = cleanUuid(b.to), s = await store.get(['srv', String(b.srv || '')]);
+    if (!s) return fail('Diesen Server gibt es nicht mehr.', 404);
+    if (!to) return fail('Spieler unbekannt');
+    const old = await store.get(['srvm', s.id, to]);
+    const rank = b.rank === null || b.rank === -1 ? null : Number(b.rank);
+    if (rank !== null && (!Number.isInteger(rank) || !rankIsSet(s.ranks[rank]))) return fail('Diesen Rang gibt es nicht.');
+    if (!isAdmin) {
+      const r = right(s.id, 'assign');
+      if (!r) return denied();
+      if (to === me.uuid) return fail('Deinen eigenen Rang kannst du nicht ändern.', 403);
+      if ((old && old.rank <= r.rank) || (rank !== null && rank <= r.rank)) return fail('Du kannst nur Ränge unter deinem eigenen vergeben.', 403);
+    }
+    const known = await knownName(store, to), given = nameOk(b.name) ? b.name : '';
+    if (known && given && known.toLowerCase() !== given.toLowerCase()) return fail(`Diese ID gehört zu ${known}, nicht zu ${given}. Bitte neu suchen.`, 409);
+    const name = known || given || (old && old.name) || '';
+    if (!name) return fail('Spieler unbekannt');
+    if (rank === null) { if (!old) return json({ ok: true, rank: null }); await store.del(['srvm', s.id, to]); }
+    else { if (old && old.rank === rank) return json({ ok: true, rank }); await store.set(['srvm', s.id, to], { uuid: to, name, rank, by: me.name, at: Date.now() }); }
+    await alog(store, me, rank === null ? 'rank.del' : 'rank.set', { to, name, srv: s.id, srvName: s.name, rank: rank === null ? (s.ranks[old.rank] || {}).name || '' : s.ranks[rank].name, color: rank === null ? '' : s.ranks[rank].color });
+    return json({ ok: true, rank });
+  }
+
+  // ---------- Banns ----------
+  if (p === '/admin/ban' && post) {
+    const b = await body(req), to = cleanUuid(b.to), now = Date.now();
+    if (!to) return fail('Spieler unbekannt');
+    const mins = Math.floor(Number(b.minutes)), srv = String(b.srv || '');
+    const reason = txt(b.reason, 80) || 'Kein Grund angegeben';
+    const until = mins > 0 && mins <= 1440 * 366 ? now + mins * 60000 : mins === 0 ? now + FOREVER : 0;
+    if (!until) return fail('Ungültige Dauer');
+    if (await isMainAdmin(to)) return fail('Admins können nicht gesperrt werden.', 403);
+    const cur = await activeBan(store, to);
+    if (!isAdmin) {
+      const r = right(srv, 'ban');
+      if (!r || !await mayTouch(r, to)) return denied();
+      if (mins === 0 || mins > HOLDER_MAX_BAN) return fail('Mit deinem Rang sind höchstens 30 Tage möglich.', 403);
+      if (cur && cur.srv !== srv) return fail('Dieser Spieler ist schon gesperrt.', 409);
+    }
+    const known = await knownName(store, to), given = nameOk(b.name) ? b.name : '';
+    if (known && given && known.toLowerCase() !== given.toLowerCase()) return fail(`Diese ID gehört zu ${known}, nicht zu ${given}. Bitte neu suchen.`, 409);
+    const name = known || given;
+    if (!name) return fail('Spieler unbekannt');
+    // Internetanschluss mitsperren: nur Haupt-Admins. Ältere Clients schicken „ip“ nicht mit und sperren ihn wie bisher.
+    const wantIp = isAdmin && ('ip' in b ? b.ip === true : true);
+    const ipTagV = wantIp ? await store.get(['ip', to]) : null;
+    if (cur && cur.ip && cur.ip !== ipTagV) await dropIpBan(store, cur);
+    const rec = { uuid: to, until, reason, by: me.name, byUuid: me.uuid, at: now, name, ip: ipTagV || '', ...(isAdmin ? {} : { srv }) };
+    await store.set(['ban', to], rec, until - now);
+    await store.set(['banname', to], { name, at: now });
+    if (ipTagV) await store.set(['banip', ipTagV], { until, uuid: to, reason }, until - now);
+    const log = { type: 'ban', at: now, uuid: to, name, reason, until, perm: mins === 0, minutes: mins, by: me.name, byUuid: me.uuid, ip: !!ipTagV };
+    await store.set(['banlog', stamp()], log);
+    await alog(store, me, 'ban', { to, name, reason, minutes: mins });
+    // Falls gerade online: Spiel sofort schließen. Das „close“ ist für ältere Clients.
+    await pushInbox(store, to, { from: me.name, kind: 'ban', arg: until + '|' + reason }, { from: me.name, kind: 'close', arg: 'Gebannt: ' + reason });
+    return json({ ok: true, until });
+  }
+  if (p === '/admin/unban' && post) {
+    const b = await body(req), to = cleanUuid(b.to);
+    if (!to) return fail('Spieler unbekannt');
+    const rec = await activeBan(store, to);
+    if (!rec) return json({ ok: true, already: true });
+    if (!isAdmin && !(rec.srv && right(rec.srv, 'ban') && (await mayTouch(right(rec.srv, 'ban'), to)))) return fail('Diese Sperre kann nur ein Haupt-Admin aufheben.', 403);
+    await store.del(['ban', to]);
+    if (rec.ip) await dropIpBan(store, rec);
+    // Noch nicht abgeholte Bann-Nachricht zurückziehen, sonst schließt sich das Spiel nach dem Entbannen trotzdem
+    const box = (await store.get(['inbox', to])) || [], keep = box.filter(x => x.kind !== 'ban' && !(x.kind === 'close' && String(x.arg).startsWith('Gebannt: ')));
+    if (keep.length !== box.length) await store.set(['inbox', to], keep, 7 * DAY_MS);
+    const name = rec.name || await knownName(store, to), reason = txt(b.reason, 80);
+    await store.set(['banlog', stamp()], { type: 'unban', at: Date.now(), uuid: to, name, reason, by: me.name, byUuid: me.uuid });
+    await alog(store, me, 'unban', { to, name });
+    return json({ ok: true });
+  }
+  if (p === '/admin/bans') {
+    if (!isAdmin && !rights.some(r => r.perms.includes('ban'))) return denied();
+    const now = Date.now();
+    let all = (await store.list(['ban'])).filter(v => v && v.until > now);
+    if (!isAdmin) all = all.filter(v => v.srv && right(v.srv, 'ban'));
+    return json({ bans: all.map(v => ({ uuid: v.uuid || '', name: v.name || '', until: v.until, perm: v.until - now > 50 * 365 * DAY_MS, reason: v.reason || '', by: v.by || '', at: v.at || 0, ip: !!v.ip })).sort((a, b) => b.at - a.at).slice(0, 500) });
+  }
+
+  // ---------- ab hier nur Haupt-Admins ----------
+  if (!isAdmin) return null;
+  if (p === '/admin/banlog') {
+    const b = post ? await body(req) : {}, id = cleanUuid(b.uuid);
+    const log = (await store.list(['banlog'], id ? 4000 : 400)).filter(v => v && (!id || v.uuid === id));
+    // Sperren aus der Zeit vor dem Verlauf ergänzen
+    for (const v of (await store.list(['ban'])).filter(v => v && v.until > Date.now() && (!id || v.uuid === id)))
+      if (!log.some(x => x.type === 'ban' && x.uuid === v.uuid && x.at === v.at)) log.push({ type: 'ban', at: v.at || 0, uuid: v.uuid, name: v.name || '', reason: v.reason || '', until: v.until, perm: v.until - Date.now() > 50 * 365 * DAY_MS, minutes: Math.round((v.until - (v.at || 0)) / 60000), by: v.by || '', ip: !!v.ip });
+    return json({ list: log.sort((a, b2) => b2.at - a.at).slice(0, 400) });
+  }
+  if (p === '/admin/log') return json({ list: (await store.list(['alog'], 400)).filter(Boolean).reverse() });
+  if (p === '/admin/dash') {
+    const now = Date.now(), all = await allPlayers(store);
+    const codes = (await store.list(['cc'])).filter(Boolean);
+    return json({
+      version: VERSION, storage: store.kind, now,
+      online: all.filter(v => v.seen && now - v.seen < 150_000).length,
+      ingame: all.filter(v => v.seen && now - v.seen < 150_000 && v.status === 'ingame').length,
+      today: all.filter(v => v.seen && now - v.seen < DAY_MS).length, players: all.length,
+      bans: (await store.list(['ban'])).filter(v => v && v.until > now).length,
+      codes: codes.length, codesActive: codes.filter(c => c.active).length,
+      servers: await store.count(['srv']),
+      log: (await store.list(['alog'], 8)).filter(Boolean).reverse(),
+    });
+  }
+
+  // ---------- Creator-Codes verwalten ----------
+  if (p === '/admin/creators') {
+    const list = (await store.list(['cc'])).filter(Boolean), out = [];
+    for (const c of list) out.push({ ...c, uses: await store.count(['ccuse', c.code]), total: await store.count(['ccever', c.code]) });
+    return json({ creators: out.sort((a, b) => b.uses - a.uses || a.code.localeCompare(b.code)), imported: !!(await store.get(['ccmig'])) });
+  }
+  if (p === '/admin/creator' && post) {
+    const code = String((await body(req)).code || '').toUpperCase(), c = codeOk(code) ? await store.get(['cc', code]) : null;
+    if (!c) return fail('Diesen Creator-Code gibt es nicht.', 404);
+    const using = (await store.list(['ccuse', code])).filter(Boolean), ever = (await store.list(['ccever', code])).filter(Boolean), now = Date.now();
+    const on = new Set(using.map(x => x.uuid));
+    return json({ creator: c, uses: using.length, total: ever.length, week: ever.filter(x => now - x.at < 7 * DAY_MS).length, month: ever.filter(x => now - x.at < 30 * DAY_MS).length,
+      users: ever.sort((a, b) => b.at - a.at).slice(0, 200).map(x => ({ uuid: x.uuid, name: x.name, at: x.at, using: on.has(x.uuid) })) });
+  }
+  if (p === '/admin/creator/save' && post) {
+    const b = await body(req), code = String(b.code || '').trim().toUpperCase();
+    if (!codeOk(code)) return fail('Der Code braucht 2 bis 24 Zeichen: Buchstaben, Zahlen, - und _.');
+    const cur = await store.get(['cc', code]);
+    if (b.create && cur) return fail('Diesen Code gibt es schon.', 409);
+    if (!b.create && !cur) return fail('Diesen Creator-Code gibt es nicht.', 404);
+    const c = cur ? { ...cur } : { code, cid: randomToken().slice(0, 12), name: '', owner: null, active: true, at: Date.now(), by: me.name };
+    if ('name' in b || !cur) { c.name = txt(b.name, 40); if (!c.name) return fail('Der Creator braucht einen Namen.'); }
+    if ('active' in b) c.active = !!b.active;
+    if ('owner' in b) {
+      if (!b.owner) c.owner = null;
+      else {
+        const u = cleanUuid(b.owner.uuid); if (!u) return fail('Der Besitzer ist kein gültiger Spieler.');
+        const nm = (await knownName(store, u)) || (nameOk(b.owner.name) ? b.owner.name : ''); if (!nm) return fail('Der Besitzer ist kein gültiger Spieler.');
+        c.owner = { uuid: u, name: nm };
+        const mine = await store.get(['ccof', u]); // Besitzer darf den eigenen Code nicht selbst nutzen
+        if (mine && mine.code === code) { await store.del(['ccof', u]); await store.del(['ccuse', code, u]); await store.del(['ccever', code, u]); }
+      }
+    }
+    if (cur) await store.set(['cc', code], c);
+    else if (!await store.add(['cc', code], c)) return fail('Diesen Code gibt es schon.', 409);
+    const act = !cur ? 'code.new' : cur.active !== c.active ? (c.active ? 'code.on' : 'code.off') : 'code.edit';
+    await alog(store, me, act, { code, name: c.name });
+    return json({ ok: true, creator: c });
+  }
+  if (p === '/admin/creator/delete' && post) {
+    const code = String((await body(req)).code || '').toUpperCase();
+    const c = codeOk(code) ? await store.get(['cc', code]) : null;
+    if (!c) return fail('Diesen Creator-Code gibt es nicht.', 404);
+    await store.del(['cc', code]); await store.delAll(['ccuse', code]); await store.delAll(['ccever', code]);
+    await alog(store, me, 'code.del', { code, name: c.name });
+    return json({ ok: true });
+  }
+  if (p === '/admin/creators/import' && post) { // einmalig: alte Codes aus der Online-Konfiguration
+    if (await store.get(['ccmig'])) return json({ ok: true, added: 0 });
+    let added = 0;
+    for (const x of ((await body(req)).list || []).slice(0, 200)) {
+      const code = String(x && x.code || '').trim().toUpperCase(); if (!codeOk(code)) continue;
+      if (await store.add(['cc', code], { code, cid: randomToken().slice(0, 12), name: txt(x.name, 40) || code, owner: null, active: true, at: Date.now(), by: me.name })) added++;
+    }
+    await store.set(['ccmig'], Date.now());
+    if (added) await alog(store, me, 'code.import', { n: added });
+    return json({ ok: true, added });
+  }
+  return null;
+}
+/** Anschluss-Sperre nur entfernen, wenn sie wirklich zu diesem Bann gehört. */
+async function dropIpBan(store, rec) {
+  const b = await store.get(['banip', rec.ip]);
+  if (b && b.uuid === rec.uuid) await store.del(['banip', rec.ip]);
+}
+/** Diese Bereiche sind für gesperrte Konten zu. Anmeldung, Bann-Abfrage und Posteingang bleiben offen. */
+const BAN_GATE = ['/ai', '/chat/send', '/media/', '/friends/', '/cape/', '/invite/', '/shop/', '/bridge/say', '/bridge/link', '/creator/use', '/bonus', '/event/'];
+
 // ---------------- Routen ----------------
 async function handle(req) {
   const url = new URL(req.url);
@@ -324,10 +754,16 @@ async function handle(req) {
     if (!uuidOk(prof.id)) return fail('Minecraft-Konto konnte nicht bestätigt werden', 401);
     const token = randomToken();
     await store.set(['tok', token], { uuid: prof.id, name: prof.name }, 1000 * 60 * 60 * 24 * 30);
-    await store.set(['name', prof.name.toLowerCase()], { uuid: prof.id, name: prof.name });
+    await store.set(['name', prof.name.toLowerCase()], { uuid: prof.id, name: prof.name, at: Date.now() });
     { const tag = await ipTag(req); if (tag) await store.set(['ip', prof.id], tag, 1000 * 60 * 60 * 24 * 60); }
     return json({ token, uuid: prof.id, name: prof.name });
   }
+
+  if (req.method === 'POST' && BAN_GATE.some(g => p === g || (g.endsWith('/') && p.startsWith(g)))) {
+    const me = await who(req), ban = me && await activeBan(store, me.uuid);
+    if (ban) return fail('Du bist im THHO Client gesperrt: ' + (ban.reason || 'Kein Grund angegeben'), 403);
+  }
+  if (p === '/creator' || p.startsWith('/creator/')) { try { return await creatorApi(store, req, p); } catch (e) { return dbError(e); } }
 
   // Eigenen Stand setzen: { cape?: id|null, emote?: id|null }
   if (p === '/me' && req.method === 'POST') {
@@ -344,6 +780,7 @@ async function handle(req) {
     if (b.privacy && typeof b.privacy === 'object') cur.privacy = { showServer: b.privacy.showServer !== false, showPlaytime: b.privacy.showPlaytime !== false, allowJoin: b.privacy.allowJoin !== false, public: b.privacy.public !== false, live: b.privacy.live !== false };
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
+    if ('hideRank' in b) cur.hideRank = !!b.hideRank; // eigener Rang für andere ausgeblendet
     if (b.year && typeof b.year === 'object') { // Jahresrückblick – nur zur Anzeige in der Handy-App
       const y = b.year, n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0)), idx = (v, max) => Number.isInteger(v) && v >= 0 && v < max ? v : -1;
       cur.year = { y: n(y.y, 3000), total: n(y.total, 1e12), sessions: n(y.sessions, 1e6), activeDays: n(y.activeDays, 366), streak: n(y.streak, 366), topMonth: idx(y.topMonth, 12), topHour: idx(y.topHour, 24), longest: n(y.longest, 1e10),
@@ -366,7 +803,7 @@ async function handle(req) {
         await notify(f, { kind: 'friend', title: me.name + ' ist online', body: 'Dein Freund ist gerade in den THHO Client gekommen.' });
       }
     }
-    await store.set(['name', me.name.toLowerCase()], { uuid: me.uuid, name: me.name });
+    await store.set(['name', me.name.toLowerCase()], { uuid: me.uuid, name: me.name, at: Date.now() });
     return json({ ok: true });
   }
 
@@ -389,25 +826,30 @@ async function handle(req) {
 
   // Abfrage für Spieler in der Nähe: { ids: [uuid ohne Striche, …] }
   if (p === '/q' && req.method === 'POST') {
-    const { ids, names } = await body(req);
+    const { ids, names, srv } = await body(req);
     const list = (Array.isArray(ids) ? ids : []).map(s => String(s).replace(/-/g, '').toLowerCase()).filter(uuidOk).slice(0, MAX_IDS);
+    // Ränge dieses Servers (nur wenn der Client seine Server-Adresse mitschickt)
+    const addr = srv ? normAddr(srv) : '', S = addr ? await serverByAddr(store, addr) : null, ranks = S && S.show ? { pos: S.pos, ranks: S.ranks.map(x => ({ name: x.name, color: x.color })), m: {}, n: {} } : null;
+    const mem = ranks ? await store.many(list.map(u => ['srvm', S.id, u])) : [];
     const vals = await store.many(list.map(u => ['p', u]));
     const now = Date.now(), out = {}, byName = {};
     const view = v => {
       const emoteOn = v.emote && now - v.emoteAt < 5 * 60_000;
       return { cape: v.cape || null, emote: emoteOn ? v.emote : null, ago: emoteOn ? now - v.emoteAt : 0, look: v.look || { colors: [], anim: 'static', logo: true, logoColor: null } };
     };
-    list.forEach((u, i) => { const v = vals[i]; if (v) out[u] = view(v); });
+    list.forEach((u, i) => { const v = vals[i]; if (v) out[u] = view(v); if (mem[i] && !(v && v.hideRank)) ranks.m[u] = mem[i].rank; });
     // Offline-/Proxy-Server (andere UUIDs): THHO-Spieler über den Namen finden
     const nl = (Array.isArray(names) ? names : []).map(n => String(n)).filter(n => /^[A-Za-z0-9_]{1,16}$/.test(n)).slice(0, 60);
     if (nl.length) {
       const idx = await store.many(nl.map(n => ['name', n.toLowerCase()]));
       const us = idx.map(x => x && x.uuid).filter(Boolean);
       const pv = await store.many(us.map(u => ['p', u]));
-      let k = 0;
+      const nmem = ranks ? await store.many(us.map(u => ['srvm', S.id, u])) : [];
+      let k = 0, j = 0;
+      if (ranks) nl.forEach((n, i) => { if (!idx[i]?.uuid) return; const v = pv[j], m = nmem[j++]; if (m && v && v.seen && now - v.seen < 10 * 60_000 && !v.hideRank) ranks.n[n.toLowerCase()] = m.rank; });
       nl.forEach((n, i) => { if (!idx[i]?.uuid) return; const v = pv[k++]; if (v && v.seen && now - v.seen < 10 * 60_000) byName[n.toLowerCase()] = { ...view(v), uuid: idx[i].uuid }; });
     }
-    return json({ now, players: out, names: byName });
+    return json({ now, players: out, names: byName, ...(srv ? { srv: ranks } : {}) });
   }
 
   // ---------------- Eigene Capes (jedes Cape-Bild, auch eigene Designs) ----------------
@@ -800,8 +1242,19 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     if (!me) return fail('Bitte neu anmelden', 401);
     const admins = String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     const isAdmin = admins.includes(String(me.name).toLowerCase());
-    if (p === '/admin/me') return json({ admin: isAdmin });
-    if (!isAdmin) { await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403); }
+    const rights = isAdmin ? [] : await rankRights(store, me.uuid);
+    if (isAdmin || rights.length || p === '/admin/me') { try { const r = await manageApi(store, req, p, { me, isAdmin, rights }); if (r) return r; } catch (e) { return dbError(e); } }
+    // Rang-Inhaber mit „kick“ dürfen Nachrichten schicken und kicken, sonst nichts
+    let holder = null;
+    if (!isAdmin && rights.length && p === '/admin/act' && req.method === 'POST') {
+      const b = await body(req.clone()), to = cleanUuid(b.to), r = rights.find(x => x.id === b.srv && x.perms.includes('kick'));
+      if (!r || !['msg', 'kick'].includes(b.kind)) return fail('Dafür fehlt dir das Recht.', 403);
+      const m = to && await store.get(['srvm', r.id, to]);
+      if (!to || adminNames().includes((await knownName(store, to)).toLowerCase()) || (m && m.rank <= r.rank)) return fail('Dieser Spieler steht nicht unter dir.', 403);
+      holder = r;
+    }
+    if (!isAdmin && rights.length && !holder) return fail('Dafür fehlt dir das Recht.', 403);
+    if (!isAdmin && !holder) { await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403); }
     if (p === '/admin/intrusions') return json({ list: (await store.list(['intrude'], 200)).reverse() });
     if (p === '/admin/online') {
       // Admins sehen auch Spieler, die sich auf „Unsichtbar“ gestellt haben
@@ -831,40 +1284,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       const box = (await store.get(['inbox', to])) || [];
       box.push({ id: randomToken().slice(0, 12), from: me.name, kind: b.kind, arg, at: Date.now() });
       await store.set(['inbox', to], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
+      await alog(store, me, 'act.' + b.kind, { to, name: await knownName(store, to), arg });
       return json({ ok: true });
-    }
-    if (p === '/admin/ban' && req.method === 'POST') {
-      const b = await body(req);
-      const to = String(b.to || '').replace(/-/g, '').toLowerCase();
-      if (!uuidOk(to)) return fail('Spieler unbekannt');
-      const mins = Math.floor(Number(b.minutes));
-      const reason = String(b.reason || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || 'Kein Grund angegeben';
-      const until = mins > 0 && mins <= 1440 * 366 ? Date.now() + mins * 60000 : mins === 0 ? Date.now() + 100 * 365 * 86400000 : 0;
-      if (!until) return fail('Ungültige Dauer');
-      const prof = (await store.get(['p', to])) || {};
-      const ipTagV = await store.get(['ip', to]);
-      const rec = { uuid: to, until, reason, by: me.name, at: Date.now(), name: prof.name || String(b.name || ''), ip: ipTagV || '' };
-      await store.set(['ban', to], rec, until - Date.now());
-      if (ipTagV) await store.set(['banip', ipTagV], { until, uuid: to, reason }, until - Date.now());
-      // Falls gerade online: Spiel sofort schließen.
-      const box = (await store.get(['inbox', to])) || [];
-      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'ban', arg: until + '|' + reason, at: Date.now() });
-      box.push({ id: randomToken().slice(0, 12), from: me.name, kind: 'close', arg: 'Gebannt: ' + reason, at: Date.now() }); // für ältere Clients
-      await store.set(['inbox', to], box.slice(-30), 1000 * 60 * 60 * 24 * 7);
-      return json({ ok: true, until });
-    }
-    if (p === '/admin/unban' && req.method === 'POST') {
-      const to = String((await body(req)).to || '').replace(/-/g, '').toLowerCase();
-      if (!uuidOk(to)) return fail('Spieler unbekannt');
-      const rec = await store.get(['ban', to]);
-      await store.set(['ban', to], { until: 0 }, 1000);
-      if (rec && rec.ip) await store.set(['banip', rec.ip], { until: 0 }, 1000);
-      return json({ ok: true });
-    }
-    if (p === '/admin/bans') {
-      const now = Date.now();
-      const all = await store.list(['ban']);
-      return json({ bans: all.filter(v => v && v.until > now).map(v => ({ uuid: v.uuid || '', name: v.name || '', until: v.until, reason: v.reason || '', by: v.by || '' })).sort((a, b) => b.until - a.until).slice(0, 200) });
     }
     if (p === '/admin/webtraps') {
       const all = (await store.list(['webtrap'], 300)).filter(Boolean);
@@ -883,6 +1304,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       const secs = Math.max(5, Math.min(600, Math.floor(Number(b.seconds)) || 120));
       const rec = { id: randomToken().slice(0, 12), text, title, by: me.name, at: Date.now(), until: Date.now() + secs * 1000 };
       await store.set(['announce'], rec, secs * 1000);
+      await alog(store, me, 'announce', { text });
       return json({ ok: true, id: rec.id });
     }
     if (p === '/admin/event' && req.method === 'POST') {
@@ -896,11 +1318,12 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
         .map(x => ({ id: x.id, name: clean(x.name, 40), kind: clean(x.kind, 16), price: Math.max(0, Math.min(1e7, Math.floor(Number(x.price)))) }));
       const rec = { id: randomToken().slice(0, 12), name, type, accent, banner: clean(b.banner, 160), items, by: me.name, at: Date.now(), until: Date.now() + days * 86400000 };
       await store.set(['event'], rec, days * 86400000);
+      await alog(store, me, 'event', { text: name });
       let pushed = 0;
       for (const u of ((await store.get(['pushers'])) || []).slice(-60).reverse()) { if (pushed >= 40) break; pushed += await notify(u, { kind: 'event', title: 'Neues Event: ' + name, body: rec.banner || 'Schau in den Shop – es gibt Event-Items.' }); }
       return json({ ok: true, event: rec, pushed });
     }
-    if (p === '/admin/event/stop' && req.method === 'POST') { await store.set(['event'], { until: 0 }, 1000); return json({ ok: true }); }
+    if (p === '/admin/event/stop' && req.method === 'POST') { await store.set(['event'], { until: 0 }, 1000); await alog(store, me, 'event.stop'); return json({ ok: true }); }
     return fail('Unbekannte Admin-Aktion', 404);
   }
   // Köder-Login: jede dieser Adressen zeigt einen echt aussehenden Admin-Login, der nichts freischaltet.
