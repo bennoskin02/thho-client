@@ -599,6 +599,15 @@ async function extrasApi(store, req, p, ctx) {
     } else if (b.mod && /^[a-z0-9_-]{1,40}$/i.test(b.mod.id || '')) {
       cur.off = cur.off.filter(x => x !== b.mod.id); if (!b.mod.on) cur.off.push(b.mod.id);
       await alog(store, me, b.mod.on ? 'x.mod.on' : 'x.mod.off', { text: b.mod.id });
+    } else if (b.look && typeof b.look === 'object') { // Live-Look für alle Launcher: nur geprüfte Farben, kein freier Code
+      cur.look = cur.look || {};
+      if ('accent' in b.look) {
+        if (b.look.accent === null) delete cur.look.accent;
+        else if (HEX.test(b.look.accent)) cur.look.accent = b.look.accent;
+        else return fail('Die Farbe muss wie #aabbcc aussehen.');
+      }
+      if (!Object.keys(cur.look).length) delete cur.look;
+      await alog(store, me, 'x.look', { text: (b.look.accent === null ? 'aus' : b.look.accent) || '' });
     } else return fail('Ungültige Aktion');
     cur.rev = Date.now(); await store.set(['live'], cur); delete hot.live;
     return json({ ok: true, live: cur });
