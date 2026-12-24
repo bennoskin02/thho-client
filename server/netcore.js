@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 30;
+const VERSION = 31;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -835,7 +835,7 @@ async function handle(req) {
     const now = Date.now(), out = {}, byName = {};
     const view = v => {
       const emoteOn = v.emote && now - v.emoteAt < 5 * 60_000;
-      return { cape: v.cape || null, emote: emoteOn ? v.emote : null, ago: emoteOn ? now - v.emoteAt : 0, look: v.look || { colors: [], anim: 'static', logo: true, logoColor: null } };
+      return { cape: v.cape || null, emote: emoteOn ? v.emote : null, ago: emoteOn ? now - v.emoteAt : 0, look: v.look || { colors: [], anim: 'static', logo: true, logoColor: null }, pro: !!v.pro };
     };
     list.forEach((u, i) => { const v = vals[i]; if (v) out[u] = view(v); if (mem[i] && !(v && v.hideRank)) ranks.m[u] = mem[i].rank; });
     // Offline-/Proxy-Server (andere UUIDs): THHO-Spieler über den Namen finden
