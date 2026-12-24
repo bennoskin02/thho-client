@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-24T03:54:16.891Z",
+  "updated": "2026-12-24T16:11:58.660Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,12 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.24",
-    "tag": "v1.11.24",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.24/THHO-Client-Setup-1.11.24.exe",
-    "size": 122845811,
-    "notes": "**Neue Startseite, moderner Look und Pro-Plus**\n\n- Neue Startseite: Himmelsinsel mit deinem Skin, der dir zuwinkt\n- Der ganze Launcher sieht moderner und aufgeräumter aus\n- Neues THHO-Zeichen vor dem Namen – mit Pro und goldenem Plus, auch für andere sichtbar",
-    "date": "2026-12-24T03:54:16.042Z"
+    "version": "1.11.25",
+    "tag": "v1.11.25",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.25/THHO-Client-Setup-1.11.25.exe",
+    "size": 122922228,
+    "notes": "**Geschenke, Kristallregen und Titel**\n\n- Geschenkkisten: fallen im Spiel vom Himmel und werden mit Rechtsklick geöffnet\n- Kristallregen: alle sammeln gleichzeitig Kristalle ein\n- Eigene Titel unter dem Namen, geheime Namensfarben und Capes, die es nur einmal gibt",
+    "date": "2026-12-24T16:11:58.001Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
