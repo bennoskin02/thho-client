@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-24T02:00:39.708Z",
+  "updated": "2026-12-24T02:06:46.550Z",
   "creators": [
     {
       "code": "BEN",
@@ -16,7 +16,21 @@
     "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-Setup-1.11.23.exe",
     "size": 122834413,
     "notes": "**Neue Kosmetik, Erfolge und schärfere Capes**\n\n- Hüte, Masken, Flügel und Rückenteile komplett neu gestaltet – mit richtigen Formen und mehr Details\n- Erfolge unter Spielzeit – jeder gibt einmal Kristalle\n- Capes viel schärfer (bis 4096 Pixel), animierte Capes ruckeln nicht mehr\n- Meldung, wenn ein Freund online geht – mit einem Klick beitreten; Spiel per Handy-App am PC starten",
-    "date": "2026-12-24T02:00:38.966Z"
+    "date": "2026-12-24T02:00:38.966Z",
+    "linux": {
+      "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-linux.tar.gz",
+      "size": 145859891
+    },
+    "mac": {
+      "arm64": {
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-mac-arm64.zip",
+        "size": 138734072
+      },
+      "x64": {
+        "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.23/THHO-Client-1.11.23-mac-x64.zip",
+        "size": 143858418
+      }
+    }
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
