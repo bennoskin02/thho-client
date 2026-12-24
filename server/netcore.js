@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 31;
+const VERSION = 32;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -385,6 +385,236 @@ async function rankRights(store, uuid) {
 }
 const serverView = (s, members, full) => ({ id: s.id, name: s.name, addrs: s.addrs, show: s.show, pos: s.pos, ranks: s.ranks, members, ...(full ? { at: s.at, by: s.by } : {}) });
 
+// ---------- Extras vom Besitzer: Titel, geheime Farben, Einzelstück-Cape, Geschenkkiste, Kristallregen, Auftritt, Live-Werte ----------
+// Besitzer ist der erste Name in THHO_ADMINS. Er darf alles, sein Team nur die Rechte, die er einzeln vergibt.
+// Schlüssel: spc|uuid → Besonderes eines Spielers, spcape|uuid → Bild des Einzelstücks, team|uuid → Rechte, own → Auftritt des Besitzers,
+// rain → laufender Kristallregen, rainseat|id|nr → vergebene Anteile, rainp|id|uuid → was ein Spieler schon hat, live → Preise und abgeschaltete Mods.
+const TEAM_PERMS = ['title', 'color', 'cape', 'crate', 'rain', 'announce', 'gift', 'kick', 'live'];
+const ownerName = () => adminNames()[0] || '';
+const isOwner = me => !!me && !!ownerName() && String(me.name).toLowerCase() === ownerName();
+const ITEM_ID = /^[a-z]{1,2}_[a-z0-9_]{1,30}$/;
+const NAME_ANIMS = ['static', 'flow', 'wave', 'pulse', 'sparkle', 'breathe', 'scan', 'glitch', 'flicker', 'chroma', 'pingpong'];
+// Geschenke, harmlose sichtbare Effekte, Kick und Beenden (zeigen immer, wer es war) – nichts, was den Spieler steuert
+const ACT_KINDS = {
+  emote: x => (typeof x === 'string' && /^[a-z0-9_]{1,24}$/.test(x) ? x : null),
+  fx: x => (['confetti', 'lightning', 'hearts', 'snow', 'firework'].includes(x) ? x : null),
+  msg: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || null,
+  kick: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || 'Kein Grund angegeben',
+  close: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || 'Kein Grund angegeben',
+  crystals: x => { const n = Math.floor(Number(x)); return n !== 0 && Math.abs(n) <= 100000 ? n : null; },
+  item: x => (typeof x === 'string' && ITEM_ID.test(x) ? x : null),
+  take: x => (typeof x === 'string' && ITEM_ID.test(x) ? x : null),
+  pro: x => (x === 'on' || x === 'off' ? x : null),
+};
+const ACT_NEEDS = { crystals: 'gift', item: 'gift', pro: 'gift', emote: 'gift', fx: 'gift', msg: 'kick', kick: 'kick' }; // take und close bleiben bei den Admins
+/** Kleiner Zwischenspeicher (3 s), weil /q und /inbox ständig laufen. Eigene Änderungen leeren ihn sofort. */
+let hot = {};
+async function hotGet(name, load) { const c = hot[name]; if (c && Date.now() - c.t < 3000) return c.v; const v = await load(); hot[name] = { t: Date.now(), v }; return v; }
+const specials = store => hotGet('spc', async () => new Map((await store.list(['spc'])).filter(x => x && x.uuid).map(x => [x.uuid, x])));
+const ownState = store => hotGet('own', async () => (await store.get(['own'])) || {});
+const rainNow = async store => { const r = await hotGet('rain', () => store.get(['rain'])); return r && r.until > Date.now() ? r : null; };
+const liveNow = store => hotGet('live', async () => (await store.get(['live'])) || { rev: 0, prices: {}, off: [] });
+/** Was andere (und der Spieler selbst) an Besonderem sehen. null = nichts Besonderes. */
+async function spView(store, uuid, name) {
+  const s = (await specials(store)).get(uuid), crown = isOwner({ name });
+  if (!s && !crown) return null;
+  const out = {};
+  if (s && s.title) { out.t = s.title; out.tc = s.titleColor; }
+  if (s && s.colors && s.colors.length) { out.c = s.colors; out.an = s.anim; }
+  if (s && s.cape) out.cape = s.cape;
+  if (crown) {
+    out.crown = true;
+    const o = await ownState(store), ago = Date.now() - (o.in || 0);
+    if (o.entry !== false && ago < 25_000) out.in = ago; // gerade beigetreten → Auftritt
+  }
+  return Object.keys(out).length ? out : null;
+}
+async function teamPerms(store, uuid) { const t = await store.get(['team', uuid]); return t ? t.perms || [] : []; }
+async function rainStatus(store) {
+  const r = await store.get(['rain']); if (!r) return null;
+  const ps = (await store.list(['rainp', r.id])).filter(Boolean);
+  return { id: r.id, each: r.each, total: r.total, by: r.by, at: r.at, until: r.until, on: r.until > Date.now(), players: ps.filter(x => x.got > 0).length, taken: ps.reduce((a, x) => a + (x.got || 0), 0) };
+}
+
+/** Für alle Spieler: beim Kristallregen mitmachen, Auftritt des Besitzers, Live-Werte lesen. */
+async function extrasPublic(store, req, p) {
+  if (p === '/livecfg') return json(await liveNow(store));
+  const me = await who(req);
+  if (!me) return fail('Bitte neu anmelden', 401);
+  if (req.method !== 'POST') return fail('Nicht gefunden', 404);
+  const b = await body(req);
+  if (p === '/entry') { // nur der Besitzer hat einen Auftritt
+    if (!isOwner(me)) return fail('Dafür fehlt dir das Recht.', 403);
+    const o = (await store.get(['own'])) || {};
+    if ('on' in b) { o.entry = !!b.on; await store.set(['own'], o); delete hot.own; return json({ entry: o.entry }); }
+    if (o.entry !== false && Date.now() - (o.in || 0) > 5000) { o.in = Date.now(); await store.set(['own'], o); delete hot.own; }
+    return json({ entry: o.entry !== false });
+  }
+  const r = await rainNow(store);
+  if (!r || r.id !== b.id) return fail('Der Kristallregen ist vorbei.', 410);
+  const key = ['rainp', r.id, me.uuid];
+  let mine = await store.get(key);
+  if (p === '/rain/join') {
+    if (!mine) {
+      // Anteile sind nummeriert und werden nur einmal vergeben – so kommt nie mehr zusammen als „insgesamt“
+      const seats = Math.ceil(r.total / r.each);
+      let got = 0;
+      for (let i = await store.count(['rainseat', r.id]), tries = 0; i < seats && tries < 40; i++, tries++)
+        if (await store.add(['rainseat', r.id, i], me.uuid)) { got = Math.min(r.each, r.total - r.each * i); break; }
+      if (!got) return json({ mine: 0, got: 0 });
+      mine = { uuid: me.uuid, name: me.name, mine: got, got: 0 };
+      await store.set(key, mine, DAY_MS);
+    }
+    return json({ mine: mine.mine, got: mine.got, until: r.until });
+  }
+  if (p === '/rain/take') {
+    if (!mine) return fail('Du machst nicht mit.', 409);
+    const want = Math.max(0, Math.min(mine.mine, Math.floor(Number(b.got)) || 0)), add = Math.max(0, want - mine.got);
+    if (add) { mine.got = want; await store.set(key, mine, DAY_MS); }
+    return json({ add, got: mine.got, mine: mine.mine });
+  }
+  return fail('Nicht gefunden', 404);
+}
+
+/** /admin/x/… – nur Besitzer und sein Team. ctx.team: Rechte aus team|uuid. */
+async function extrasApi(store, req, p, ctx) {
+  const { me, owner, team } = ctx, post = req.method === 'POST';
+  const may = k => owner || team.includes(k), denied = () => fail('Dafür fehlt dir das Recht.', 403);
+  if (p === '/admin/x/cape' && post) { // Bild des Einzelstücks: rohe PNG-Datei, Spieler steht in der Adresse
+    if (!may('cape')) return denied();
+    const to = cleanUuid(new URL(req.url).searchParams.get('to')), name = to && await knownName(store, to);
+    if (!name) return fail('Diesen Spieler kennt das THHO-Netz nicht.', 404);
+    const u8 = new Uint8Array(await req.arrayBuffer());
+    const png = u8.length > 32 && u8.length <= 60000 && [137, 80, 78, 71].every((x, i) => u8[i] === x), dv = png ? new DataView(u8.buffer) : null;
+    const w = dv ? dv.getUint32(16) : 0, h = dv ? dv.getUint32(20) : 0;
+    if (!png || ![64, 128, 256, 512, 1024].includes(w) || h !== w / 2) return fail('Das Cape-Bild passt nicht (PNG, doppelt so breit wie hoch, höchstens 60 KB).');
+    const hash = 'x' + (await sha256hex(b64u(u8))).slice(0, 12);
+    await store.set(['spcape', to], u8);
+    const cur = (await store.get(['spc', to])) || { uuid: to };
+    Object.assign(cur, { name, cape: hash, by: me.name, at: Date.now() });
+    await store.set(['spc', to], cur); delete hot.spc;
+    await alog(store, me, 'x.cape', { to, name });
+    return json({ ok: true, cape: hash });
+  }
+  const b = post ? await body(req) : {};
+  /** Spieler per ID oder Name (für Befehle im Spiel). */
+  const target = async () => {
+    let to = cleanUuid(b.to);
+    if (!to && nameOk(b.name)) { const n = await store.get(['name', String(b.name).toLowerCase()]); to = n ? n.uuid : ''; }
+    const name = to ? await knownName(store, to) : '';
+    return name ? { to, name } : null;
+  };
+  const unknown = () => fail('Diesen Spieler kennt das THHO-Netz nicht.', 404);
+
+  if (p === '/admin/x/state') {
+    const [spc, o, live] = [[...(await specials(store)).values()], await ownState(store), await liveNow(store)];
+    return json({ owner, ownerName: ownerName(), perms: owner ? TEAM_PERMS : team, all: TEAM_PERMS, entry: o.entry !== false, rain: await rainStatus(store), live,
+      list: spc.sort((x, y) => (y.at || 0) - (x.at || 0)), team: owner ? (await store.list(['team'])).filter(Boolean) : [] });
+  }
+  if (!post) return fail('Unbekannte Admin-Aktion', 404);
+  if (p === '/admin/x/title' || p === '/admin/x/color') {
+    const isTitle = p.endsWith('title');
+    if (!may(isTitle ? 'title' : 'color')) return denied();
+    const t = await target(); if (!t) return unknown();
+    const cur = (await store.get(['spc', t.to])) || { uuid: t.to };
+    let what;
+    if (isTitle) {
+      what = txt(b.title, 24);
+      if (what) { cur.title = what; cur.titleColor = HEX.test(b.color || '') ? b.color.toLowerCase() : '#f5c542'; } else { delete cur.title; delete cur.titleColor; }
+    } else {
+      const cols = (Array.isArray(b.colors) ? b.colors : []).filter(c => HEX.test(c)).slice(0, 8).map(c => c.toLowerCase());
+      what = cols.join(' ');
+      if (cols.length) { cur.colors = cols; cur.anim = NAME_ANIMS.includes(b.anim) ? b.anim : 'static'; } else { delete cur.colors; delete cur.anim; }
+    }
+    Object.assign(cur, { name: t.name, by: me.name, at: Date.now() });
+    if (cur.title || cur.colors || cur.cape) await store.set(['spc', t.to], cur); else await store.del(['spc', t.to]);
+    delete hot.spc;
+    await alog(store, me, (isTitle ? 'x.title' : 'x.color') + (what ? '' : '.off'), { to: t.to, name: t.name, ...(what ? { text: what } : {}) });
+    return json({ ok: true, name: t.name });
+  }
+  if (p === '/admin/x/cape/off') {
+    if (!may('cape')) return denied();
+    const t = await target(); if (!t) return unknown();
+    const cur = await store.get(['spc', t.to]);
+    if (cur) { delete cur.cape; if (cur.title || cur.colors) await store.set(['spc', t.to], cur); else await store.del(['spc', t.to]); }
+    await store.del(['spcape', t.to]); delete hot.spc;
+    await alog(store, me, 'x.cape.off', { to: t.to, name: t.name });
+    return json({ ok: true, name: t.name });
+  }
+  if (p === '/admin/x/crate') {
+    if (!may('crate')) return denied();
+    const t = await target(); if (!t) return unknown();
+    const c = Math.max(0, Math.min(owner ? 100000 : 5000, Math.floor(Number(b.crystals)) || 0)), item = ITEM_ID.test(b.item || '') ? b.item : '', pro = owner && !!b.pro, text = txt(b.text, 120);
+    if (!c && !item && !pro && !text) return fail('In der Kiste ist noch nichts drin.');
+    if (pro) await store.set(['grant', t.to], { pro: true, by: me.name, at: Date.now() });
+    await pushInbox(store, t.to, { from: me.name, kind: 'crate', arg: JSON.stringify({ c, i: item, p: pro, t: text }) });
+    await alog(store, me, 'x.crate', { to: t.to, name: t.name, ...(c ? { n: c } : {}), text: [item, pro ? 'Pro' : '', text].filter(Boolean).join(', ') });
+    return json({ ok: true, name: t.name });
+  }
+  if (p === '/admin/x/rain') {
+    if (!may('rain')) return denied();
+    const old = await store.get(['rain']), int = v => Math.floor(Number(v)) || 0;
+    if (b.stop) {
+      if (old) await store.set(['rain'], { ...old, until: Math.min(old.until, Date.now()) }, DAY_MS);
+      delete hot.rain; await alog(store, me, 'x.rain.off'); return json({ ok: true, rain: await rainStatus(store) });
+    }
+    if (old && old.until > Date.now()) return fail('Es regnet schon. Beende erst den laufenden Regen.', 409);
+    const each = int(b.each), total = int(b.total), min = Math.max(1, Math.min(30, int(b.minutes) || 3));
+    if (each < 1 || each > 10000) return fail('Pro Spieler gehen 1 bis 10.000 Kristalle.');
+    if (total < each || total > (owner ? 1e6 : 20000)) return fail(owner ? 'Insgesamt muss mindestens so viel sein wie pro Spieler und höchstens 1.000.000.' : 'Insgesamt muss mindestens so viel sein wie pro Spieler und höchstens 20.000.');
+    if (total / each > 5000) return fail('Das wären mehr als 5.000 Spieler. Erhöhe die Menge pro Spieler.');
+    if (old) await store.delAll(['rainseat', old.id]);
+    const r = { id: randomToken().slice(0, 12), each, total, by: me.name, at: Date.now(), until: Date.now() + min * 60_000 };
+    await store.set(['rain'], r, DAY_MS); delete hot.rain;
+    await alog(store, me, 'x.rain', { n: total, text: `${each} pro Spieler` });
+    return json({ ok: true, rain: await rainStatus(store) });
+  }
+  if (p === '/admin/x/act') { // Befehle im Spiel: Aktion mit Spielername statt ID
+    const need = Object.prototype.hasOwnProperty.call(ACT_NEEDS, b.kind) ? ACT_NEEDS[b.kind] : null, arg = need ? ACT_KINDS[b.kind](b.arg) : null;
+    if (!need || arg === null) return fail('Ungültige Aktion');
+    if (!may(need) || (b.kind === 'pro' && !owner)) return denied();
+    if (!owner && b.kind === 'crystals' && (arg > 5000 || arg < 0)) return fail('Du darfst höchstens 5.000 Kristalle auf einmal verschenken.', 403);
+    const t = await target(); if (!t) return unknown();
+    if (b.kind === 'kick' && adminNames().includes(t.name.toLowerCase())) return fail('Dieser Spieler steht nicht unter dir.', 403);
+    if (b.kind === 'pro') await store.set(['grant', t.to], { pro: arg === 'on', by: me.name, at: Date.now() });
+    await pushInbox(store, t.to, { from: me.name, kind: b.kind, arg });
+    await alog(store, me, 'act.' + b.kind, { to: t.to, name: t.name, arg });
+    return json({ ok: true, name: t.name });
+  }
+  if (p === '/admin/x/announce') {
+    if (!may('announce')) return denied();
+    const text = txt(b.text, 200); if (!text) return fail('Leere Ansage');
+    await store.set(['announce'], { id: randomToken().slice(0, 12), text, title: txt(b.title, 40), by: me.name, at: Date.now(), until: Date.now() + 120_000 }, 120_000);
+    await alog(store, me, 'announce', { text });
+    return json({ ok: true });
+  }
+  if (p === '/admin/x/live') { // { price: { id, n } } oder { mod: { id, on } }; n = null setzt den normalen Preis zurück
+    if (!may('live')) return denied();
+    const cur = (await store.get(['live'])) || { rev: 0, prices: {}, off: [] };
+    if (b.price && ITEM_ID.test(b.price.id || '')) {
+      const n = b.price.n === null ? null : Math.floor(Number(b.price.n));
+      if (n !== null && !(n >= 1 && n <= 1e6)) return fail('Der Preis muss zwischen 1 und 1.000.000 liegen.');
+      if (n === null) delete cur.prices[b.price.id]; else cur.prices[b.price.id] = n;
+      await alog(store, me, 'x.price', { text: b.price.id, ...(n ? { n } : {}) });
+    } else if (b.mod && /^[a-z0-9_-]{1,40}$/i.test(b.mod.id || '')) {
+      cur.off = cur.off.filter(x => x !== b.mod.id); if (!b.mod.on) cur.off.push(b.mod.id);
+      await alog(store, me, b.mod.on ? 'x.mod.on' : 'x.mod.off', { text: b.mod.id });
+    } else return fail('Ungültige Aktion');
+    cur.rev = Date.now(); await store.set(['live'], cur); delete hot.live;
+    return json({ ok: true, live: cur });
+  }
+  if (p === '/admin/x/team') { // nur der Besitzer stellt Leute ein
+    if (!owner) return denied();
+    const t = await target(); if (!t) return unknown();
+    if (t.name.toLowerCase() === ownerName()) return fail('Du bist der Besitzer und darfst sowieso alles.');
+    const perms = TEAM_PERMS.filter(x => Array.isArray(b.perms) && b.perms.includes(x));
+    if (perms.length) await store.set(['team', t.to], { uuid: t.to, name: t.name, perms, at: Date.now() }); else await store.del(['team', t.to]);
+    await alog(store, me, perms.length ? 'x.team' : 'x.team.off', { to: t.to, name: t.name, ...(perms.length ? { what: perms.join(', ') } : {}) });
+    return json({ ok: true, name: t.name, perms });
+  }
+  return fail('Unbekannte Admin-Aktion', 404);
+}
+
 // ---------- Creator-Codes ----------
 const codeOk = c => /^[A-Z0-9_-]{2,24}$/.test(c);
 async function creatorOf(store, uuid) {
@@ -443,7 +673,7 @@ async function manageApi(store, req, p, ctx) {
     return !m || m.rank > r.rank;
   };
 
-  if (p === '/admin/me') return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights });
+  if (p === '/admin/me') return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights, owner: isOwner(me), team: isOwner(me) ? TEAM_PERMS : await teamPerms(store, me.uuid) });
 
   if (p === '/admin/players') {
     const b = post ? await body(req) : {};
@@ -833,11 +1063,12 @@ async function handle(req) {
     const mem = ranks ? await store.many(list.map(u => ['srvm', S.id, u])) : [];
     const vals = await store.many(list.map(u => ['p', u]));
     const now = Date.now(), out = {}, byName = {};
-    const view = v => {
-      const emoteOn = v.emote && now - v.emoteAt < 5 * 60_000;
-      return { cape: v.cape || null, emote: emoteOn ? v.emote : null, ago: emoteOn ? now - v.emoteAt : 0, look: v.look || { colors: [], anim: 'static', logo: true, logoColor: null }, pro: !!v.pro };
+    const view = async (v, u) => {
+      const sp = await spView(store, u, v.name), emoteOn = v.emote && now - v.emoteAt < 5 * 60_000;
+      return { cape: v.cape || null, emote: emoteOn ? v.emote : null, ago: emoteOn ? now - v.emoteAt : 0, look: v.look || { colors: [], anim: 'static', logo: true, logoColor: null }, pro: !!v.pro, ...(sp ? { sp } : {}) };
     };
-    list.forEach((u, i) => { const v = vals[i]; if (v) out[u] = view(v); if (mem[i] && !(v && v.hideRank)) ranks.m[u] = mem[i].rank; });
+    for (let i = 0; i < list.length; i++) if (vals[i]) out[list[i]] = await view(vals[i], list[i]);
+    list.forEach((u, i) => { const v = vals[i]; if (mem[i] && !(v && v.hideRank)) ranks.m[u] = mem[i].rank; });
     // Offline-/Proxy-Server (andere UUIDs): THHO-Spieler über den Namen finden
     const nl = (Array.isArray(names) ? names : []).map(n => String(n)).filter(n => /^[A-Za-z0-9_]{1,16}$/.test(n)).slice(0, 60);
     if (nl.length) {
@@ -847,12 +1078,17 @@ async function handle(req) {
       const nmem = ranks ? await store.many(us.map(u => ['srvm', S.id, u])) : [];
       let k = 0, j = 0;
       if (ranks) nl.forEach((n, i) => { if (!idx[i]?.uuid) return; const v = pv[j], m = nmem[j++]; if (m && v && v.seen && now - v.seen < 10 * 60_000 && !v.hideRank) ranks.n[n.toLowerCase()] = m.rank; });
-      nl.forEach((n, i) => { if (!idx[i]?.uuid) return; const v = pv[k++]; if (v && v.seen && now - v.seen < 10 * 60_000) byName[n.toLowerCase()] = { ...view(v), uuid: idx[i].uuid }; });
+      for (let i = 0; i < nl.length; i++) { if (!idx[i]?.uuid) continue; const v = pv[k++]; if (v && v.seen && now - v.seen < 10 * 60_000) byName[nl[i].toLowerCase()] = { ...(await view(v, idx[i].uuid)), uuid: idx[i].uuid }; }
     }
     return json({ now, players: out, names: byName, ...(srv ? { srv: ranks } : {}) });
   }
 
   // ---------------- Eigene Capes (jedes Cape-Bild, auch eigene Designs) ----------------
+  const cx = /^\/cape\/x\/([0-9a-f]{32})$/.exec(p);
+  if (cx && req.method === 'GET') {
+    const img = await store.get(['spcape', cx[1]]);
+    return img ? new Response(img, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=300', ...CORS } }) : fail('Kein Cape', 404);
+  }
   const cg = /^\/cape\/([0-9a-f]{32})$/.exec(p);
   if (cg && req.method === 'GET') {
     const meta = await store.get(['capeMeta', cg[1]]);
@@ -1243,6 +1479,11 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const admins = String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     const isAdmin = admins.includes(String(me.name).toLowerCase());
     const rights = isAdmin ? [] : await rankRights(store, me.uuid);
+    if (p.startsWith('/admin/x/')) {
+      const owner = isOwner(me), team = owner ? TEAM_PERMS : await teamPerms(store, me.uuid);
+      if (owner || team.length || isAdmin) { try { return await extrasApi(store, req, p, { me, owner, team }); } catch (e) { return dbError(e); } }
+      await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403);
+    }
     if (isAdmin || rights.length || p === '/admin/me') { try { const r = await manageApi(store, req, p, { me, isAdmin, rights }); if (r) return r; } catch (e) { return dbError(e); } }
     // Rang-Inhaber mit „kick“ dürfen Nachrichten schicken und kicken, sonst nichts
     let holder = null;
@@ -1265,19 +1506,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       const b = await body(req);
       const to = String(b.to || '').replace(/-/g, '').toLowerCase();
       if (!uuidOk(to)) return fail('Spieler unbekannt');
-      // Geschenke, harmlose sichtbare Effekte, Kick und Beenden (zeigen immer, wer es war) – nichts, was den Spieler steuert
-      const KINDS = {
-        emote: x => (typeof x === 'string' && /^[a-z0-9_]{1,24}$/.test(x) ? x : null),
-        fx: x => (['confetti', 'lightning', 'hearts', 'snow', 'firework'].includes(x) ? x : null),
-        msg: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || null,
-        kick: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || 'Kein Grund angegeben',
-        close: x => String(x || '').replace(/[<>\u00a7]/g, '').trim().slice(0, 80) || 'Kein Grund angegeben',
-        crystals: x => { const n = Math.floor(Number(x)); return n !== 0 && Math.abs(n) <= 100000 ? n : null; },
-        item: x => (typeof x === 'string' && /^[a-z]{1,2}_[a-z0-9_]{1,30}$/.test(x) ? x : null),
-        take: x => (typeof x === 'string' && /^[a-z]{1,2}_[a-z0-9_]{1,30}$/.test(x) ? x : null),
-        pro: x => (x === 'on' || x === 'off' ? x : null),
-      };
-      const arg = KINDS[b.kind] ? KINDS[b.kind](b.arg) : null;
+      const arg = Object.prototype.hasOwnProperty.call(ACT_KINDS, b.kind) ? ACT_KINDS[b.kind](b.arg) : null;
       if (arg === null) return fail('Ungültige Aktion');
       // Pro wird zusätzlich am Server gemerkt, damit der Launcher es beim nächsten Start auch weiß
       if (b.kind === 'pro') await store.set(['grant', to], { pro: arg === 'on', by: me.name, at: Date.now() });
@@ -1530,6 +1759,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     if (n > 0) await store.set(['invpending', me.uuid], 0);
     return json({ crystals: n });
   }
+  if (p === '/livecfg' || p === '/entry' || p.startsWith('/rain/')) { try { return await extrasPublic(store, req, p); } catch (e) { return dbError(e); } }
   // Aktuelles Event (zeitlich begrenzte Aktion) – für alle sichtbar
   if (p === '/event') {
     const e = await store.get(['event']);
@@ -1556,7 +1786,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     if (box.length) await store.set(['inbox', me.uuid], [], 1000);
     const an = await store.get(['announce']);
     const announce = an && an.until > Date.now() ? { id: an.id, text: an.text, title: an.title || '', from: an.by || '' } : null;
-    return json({ items: box, announce });
+    const [sp, r, lv] = [await spView(store, me.uuid, me.name), await rainNow(store), await liveNow(store)];
+    return json({ items: box, announce, sp, rain: r ? { id: r.id, by: r.by, each: r.each, left: r.until - Date.now() } : null, lv: lv.rev });
   }
 
   return fail('Nicht gefunden', 404);
