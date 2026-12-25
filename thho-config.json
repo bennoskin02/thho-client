@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-25T19:06:05.455Z",
+  "updated": "2026-12-25T20:07:57.542Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,12 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.26",
-    "tag": "v1.11.26",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.26/THHO-Client-Setup-1.11.26.exe",
-    "size": 122928464,
-    "notes": "**Verbesserungen fürs Team**\n\n- Schnellere Hilfe: Das THHO-Team hat ein eigenes Panel mit Team-Rängen\n- Verbesserungen und Fehlerbehebungen",
-    "date": "2026-12-25T19:06:04.810Z"
+    "version": "1.11.27",
+    "tag": "v1.11.27",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.27/THHO-Client-Setup-1.11.27.exe",
+    "size": 122946736,
+    "notes": "**Besseres Team, schnellere Hilfe**\n\n- Das THHO-Team arbeitet jetzt mit Aufgaben und klaren Regeln\n- Falsche Sperren können schneller zurückgenommen werden",
+    "date": "2026-12-25T20:07:56.929Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
