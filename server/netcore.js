@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 35;
+const VERSION = 36;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -463,6 +463,20 @@ async function teamHold(store, uuid) {
   const p = await store.get(['tpause', uuid]);
   return p && p.until > Date.now() ? { kind: 'pause', until: p.until, reason: p.reason || '' } : null;
 }
+/** Wartung für alle: { on, kind ('wartung' oder 'bugs', nur das Bild ist anders), text, until (0 = bis der Besitzer sie beendet), team (Team darf rein), kick (auch laufende Spiele), at, by }. Kurz gemerkt, weil jedes Spiel alle paar Sekunden fragt. */
+let maintMemo = { t: 0, v: null };
+async function maintNow(store) {
+  if (Date.now() - maintMemo.t > 5000) maintMemo = { t: Date.now(), v: await store.get(['maint']) };
+  const m = maintMemo.v; return m && m.on && !(m.until && m.until <= Date.now()) ? m : null;
+}
+/** Gilt die Wartung für diesen Spieler? Nie für den Besitzer, fürs Team nur, wenn er es so einstellt. */
+async function maintFor(store, me) {
+  const m = await maintNow(store); if (!m || isOwner(me)) return null;
+  if (m.team && me && me.uuid !== TEST_ID && await isTeamMember(store, me.uuid) && !await store.get(['tban', me.uuid])) return null;
+  return { kind: m.kind || 'wartung', text: m.text, until: m.until, at: m.at };
+}
+/** Launcher-Sperre: kann nur der Besitzer setzen, für jeden Spieler. llock|uuid → { until, reason, by, at } */
+async function activeLock(store, uuid) { const l = await store.get(['llock', uuid]); return l && l.until > Date.now() ? l : null; }
 const taskFor = (t, uuid, rankId) => t.to === 'all' || t.to === 'u:' + uuid || (!!rankId && t.to === 'r:' + rankId);
 /** Was ein Team-Mitglied selbst sieht: Aushang, eigene Aufgaben, eigene Verwarnungen, geltende Grenzen. */
 async function crewOf(store, uuid, rankId) {
@@ -814,6 +828,31 @@ async function manageApi(store, req, p, ctx) {
       await alog(store, me, tb.full ? 'team.full' : 'team.full.off', { to, name: tb.name });
       return json({ ok: true, full: tb.full });
     }
+    if (p === '/admin/team/maint' && post) { // Wartung für alle ein- oder ausschalten
+      const b = await body(req), now = Date.now(), old = (await store.get(['maint'])) || {};
+      if (b.on !== true) { await store.set(['maint'], { ...old, on: false }); maintMemo = { t: 0, v: null }; await alog(store, me, old.kind === 'bugs' ? 'team.bugs.off' : 'team.maint.off', {}); return json({ ok: true }); }
+      const mins = Math.floor(Number(b.minutes) || 0); if (mins < 0 || mins > 1440 * 30) return fail('Ungültige Dauer');
+      const m = { on: true, kind: b.kind === 'bugs' ? 'bugs' : 'wartung', text: txt(b.text, 200), until: mins ? now + mins * 60000 : 0, team: b.team === true, kick: b.kick === true, at: now, by: me.name };
+      await store.set(['maint'], m); maintMemo = { t: 0, v: null };
+      await alog(store, me, m.kind === 'bugs' ? 'team.bugs' : 'team.maint', { minutes: mins, text: m.text });
+      return json({ ok: true, maint: m });
+    }
+    if (p === '/admin/team/lock' && post) { // ganzen Launcher sperren oder wieder öffnen: jeder Spieler, nur der Besitzer
+      const b = await body(req), t = await nameOf(b), now = Date.now(); if (!t) return fail('Spieler unbekannt');
+      if (b.on === false) {
+        await store.del(['llock', t.to]);
+        const box = (await store.get(['inbox', t.to])) || [], keep = box.filter(x => x.kind !== 'ban'); if (keep.length !== box.length) await store.set(['inbox', t.to], keep, DAY_MS);
+        await alog(store, me, 'team.unlock', { to: t.to, name: t.name });
+        return json({ ok: true });
+      }
+      if (t.to === me.uuid || t.name.toLowerCase() === ownerName()) return fail('Dich selbst kannst du nicht sperren. Nimm dafür das Testkonto.');
+      const mins = Math.floor(Number(b.minutes)), until = mins > 0 && mins <= 1440 * 3650 ? now + mins * 60000 : mins === 0 ? now + FOREVER : 0; if (!until) return fail('Ungültige Dauer');
+      const reason = txt(b.reason, 120) || 'Kein Grund angegeben';
+      await store.set(['llock', t.to], { uuid: t.to, name: t.name, reason, by: me.name, at: now, until }, until - now);
+      await alog(store, me, 'team.lock', { to: t.to, name: t.name, reason, minutes: mins });
+      await pushInbox(store, t.to, { from: me.name, kind: 'ban', arg: until + '|' + reason }); // läuft Minecraft gerade, kommt dort der Bann-Bildschirm
+      return json({ ok: true, until });
+    }
     if (p === '/admin/team/unban' && post) {
       const b = await body(req), to = cleanUuid(b.to); if (!to) return fail('Spieler unbekannt');
       await store.del(['tban', to]);
@@ -836,6 +875,7 @@ async function manageApi(store, req, p, ctx) {
       const tries = (await store.list(['intrude'], 300)).filter(v => v && /Team gesperrt|Passwort|entsperrt/.test(v.reason || '')).reverse().slice(0, 60).map(v => ({ name: v.name || '', uuid: v.uuid || '', at: v.at || 0, reason: v.reason }));
       return json({ now, owner: { name: me.name, uuid: me.uuid }, ranks: await teamRanks(store), sections: TEAM_SECTIONS, extras: TEAM_PERMS, cfg: await teamCfg(store), members, log: log.slice(0, 1500), tries,
         bans: bans.map(b => ({ uuid: b.uuid, name: b.name, reason: b.reason || '', by: b.by || '', at: b.at || 0, full: !!b.full, ask: !!b.ask, tries: b.tries || 0, last: b.last || 0 })).sort((a, b) => b.at - a.at),
+        maint: await maintNow(store), locks: (await store.list(['llock'])).filter(l => l && l.until > now).sort((a, b) => b.at - a.at),
         tasks: (await store.list(['ttask'], 200)).filter(Boolean).reverse(), news: (await store.list(['tnews'], 50)).filter(Boolean).reverse() });
     }
     if (p === '/admin/team/test') { // Stand des Testkontos, dazu anmelden, abmelden, zurücksetzen
@@ -849,14 +889,14 @@ async function manageApi(store, req, p, ctx) {
       }
       if (b.act === 'close' || b.act === 'reset') { if (old) await store.del(['tok', old]); await store.del(['testtok']); }
       if (b.act === 'reset') {
-        for (const k of [['ban', TEST_ID], ['banname', TEST_ID], ['tban', TEST_ID], ['tpause', TEST_ID], ['trole', TEST_ID], ['tnote', TEST_ID], ['team', TEST_ID], ['inbox', TEST_ID]]) await store.del(k);
+        for (const k of [['llock', TEST_ID], ['ban', TEST_ID], ['banname', TEST_ID], ['tban', TEST_ID], ['tpause', TEST_ID], ['trole', TEST_ID], ['tnote', TEST_ID], ['team', TEST_ID], ['inbox', TEST_ID]]) await store.del(k);
         for (const w of (await store.list(['twarn', TEST_ID], 100)).filter(Boolean)) if (w.id) await store.del(['twarn', TEST_ID, w.id]);
         await fresh({});
       }
-      const now = Date.now(), v = await store.get(['p', TEST_ID]), ban = await activeBan(store, TEST_ID), tb = await store.get(['tban', TEST_ID]), pz = await store.get(['tpause', TEST_ID]), role = await store.get(['trole', TEST_ID]);
+      const now = Date.now(), v = await store.get(['p', TEST_ID]), ban = await activeBan(store, TEST_ID), lk = await activeLock(store, TEST_ID), tb = await store.get(['tban', TEST_ID]), pz = await store.get(['tpause', TEST_ID]), role = await store.get(['trole', TEST_ID]);
       return json({ ok: true, uuid: TEST_ID, name: TEST_NAME, open: !!(await store.get(['testtok'])), online: !!(v && v.seen && now - v.seen < 150_000), rankId: role ? role.rankId : '',
         warns: (await store.list(['twarn', TEST_ID], 100)).filter(Boolean).length, pause: pz && pz.until > now ? { until: pz.until, reason: pz.reason || '' } : null,
-        tban: tb ? { full: !!tb.full, ask: !!tb.ask, reason: tb.reason || '' } : null, ban: ban ? { until: ban.until, reason: ban.reason || '' } : null });
+        tban: tb ? { full: !!tb.full, ask: !!tb.ask, reason: tb.reason || '' } : null, ban: ban ? { until: ban.until, reason: ban.reason || '' } : null, lock: lk ? { until: lk.until, reason: lk.reason } : null });
     }
     if (p === '/admin/team/cfg' && post) {
       const b = await body(req), c = await teamCfg(store), was = c.freeze, n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0));
@@ -1281,16 +1321,20 @@ async function handle(req) {
   }
 
   // Bann-Abfrage: Darf dieses Konto (oder diese IP) über den THHO-Launcher spielen?
-  if (p === '/teamstatus') { // Hat der Besitzer den ganzen Launcher gesperrt? (nur nach Einbruchsversuch und Freigabe)
+  if (p === '/maint') { const m = await maintNow(store); return json({ maint: m ? { kind: m.kind || 'wartung', text: m.text, until: m.until, at: m.at } : null }); } // für Launcher ohne Anmeldung
+  if (p === '/teamstatus') { // Hat der Besitzer den ganzen Launcher gesperrt?
     const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    // Launcher bis 1.5 kennen nur die Team-Sperre und würden den falschen Text zeigen. Dort hält /banstatus das Spiel zu.
+    const l = isOwner(me) || !url.searchParams.has('v') ? null : await activeLock(store, me.uuid);
+    if (l) return json({ lock: { reason: l.reason, by: l.by, at: l.at, until: l.until } });
     const tb = isOwner(me) ? null : await store.get(['tban', me.uuid]);
-    return json({ lock: tb && tb.full ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 } : null });
+    return json({ lock: tb && tb.full ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 } : null, maint: await maintFor(store, me) });
   }
   if (p === '/banstatus') {
     const me = await who(req);
     if (!me) return fail('Bitte neu anmelden', 401);
     const tag = await ipTag(req, me);
-    if (tag) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
+    if (tag && !url.searchParams.has('still')) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
     // Start-Knopf: echte IP mit Name und Uhrzeit für den Admin-Bereich merken (60 Tage)
     { const ip = me.uuid === TEST_ID ? '' : clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
@@ -1299,7 +1343,11 @@ async function handle(req) {
     const ban = await store.get(['ban', me.uuid]);
     if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
     if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; by = 'Bann-Umgehung'; } }
-    return json({ banned: until > now, until, reason, by, ...(me.uuid === TEST_ID ? { test: true } : {}) });
+    const lock = isOwner(me) ? null : await activeLock(store, me.uuid); // Launcher zu heißt auch: Minecraft zu
+    if (lock && lock.until > until) { until = lock.until; reason = lock.reason; by = lock.by; }
+    // Spiel im Hauptmenü (still) nur schließen, wenn der Besitzer auch laufende Spiele beenden will; beim Start zählt die Wartung immer
+    const mt = await maintFor(store, me), maint = mt && (!url.searchParams.has('still') || (await maintNow(store) || {}).kick) ? mt : null;
+    return json({ banned: until > now, until, reason, by, ...(maint ? { maint } : {}), ...(me.uuid === TEST_ID ? { test: true } : {}) });
   }
 
   // Abfrage für Spieler in der Nähe: { ids: [uuid ohne Striche, …] }
@@ -1740,6 +1788,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
         const now = Date.now(); if (now - (tb.last || 0) > 60_000 || !tb.ask) await store.set(['tban', me.uuid], { ...tb, tries: (tb.tries || 0) + 1, last: now, what: p, ask: !tb.full });
         await logIntrusion(store, req, me, 'Aus dem Team gesperrt, versucht: ' + p); return json({ error: 'Du bist aus dem Team gesperrt.', teamBanned: true, reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 }, 403); }
     }
+    if (!isOwner(me) && p !== '/admin/me' && await activeLock(store, me.uuid)) return fail('Dein Launcher ist gesperrt.', 403);
     // Notbremse oder Pause: Die Team-Rechte ruhen. Kein Einbruchsversuch, nur ein Hinweis.
     if (!isOwner(me) && p !== '/admin/me' && (tRank || main || (await teamPerms(store, me.uuid)).length)) {
       const h = await teamHold(store, me.uuid);
@@ -2055,7 +2104,8 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const an = await store.get(['announce']);
     const announce = an && an.until > Date.now() ? { id: an.id, text: an.text, title: an.title || '', from: an.by || '' } : null;
     const [sp, r, lv] = [await spView(store, me.uuid, me.name), await rainNow(store), await liveNow(store)];
-    return json({ items: box, announce, sp, rain: r ? { id: r.id, by: r.by, each: r.each, left: r.until - Date.now() } : null, lv: lv.rev });
+    const mk = (await maintNow(store) || {}).kick ? await maintFor(store, me) : null;
+    return json({ items: box, announce, sp, ...(mk ? { maint: mk } : {}), rain: r ? { id: r.id, by: r.by, each: r.each, left: r.until - Date.now() } : null, lv: lv.rev });
   }
 
   return fail('Nicht gefunden', 404);
