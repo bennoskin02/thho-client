@@ -25,7 +25,7 @@ a{color:inherit}canvas{display:block;touch-action:pan-y}button{font:inherit;colo
 /* Standbild, bis die 3D-Figur geladen ist */
 .still{background:center/contain no-repeat}#heldFigur.still{background-image:url(still-held.webp)}[data-figur=ritter].still{background-image:url(still-ritter.webp)}[data-figur=drache].still{background-image:url(still-drache.webp)}[data-figur=samurai].still{background-image:url(still-samurai.webp)}
 .unten{position:absolute;z-index:3;left:var(--rand);bottom:176px;display:flex;align-items:flex-end;gap:64px;pointer-events:none}.unten a{pointer-events:auto}
-.ansage{width:400px}.ansage h1{font-size:34px;letter-spacing:-.03em;line-height:1.1}.ansage p{margin:12px 0 20px;font-size:17px}
+.ansage{width:400px}.ansage h1{font-size:34px;letter-spacing:-.03em;line-height:1.1}.ansage p{margin:12px 0 20px;font-size:17px}.name-h1{display:block;font-size:20px;letter-spacing:-.01em;margin-bottom:8px}
 .laden{display:flex;align-items:center;gap:20px}.link{font-weight:500;text-underline-offset:4px;font-size:16px;white-space:nowrap}
 .teile{list-style:none;padding:0;width:220px;font-weight:500;font-size:17px}.teile li{padding:11px 0;border-top:2px solid color-mix(in srgb,var(--ink) 25%,transparent)}
 .dock{position:absolute;z-index:4;left:0;right:0;bottom:0;height:132px;background:#14131a;color:#f3f4f7;display:flex;align-items:center;justify-content:space-between;gap:28px;padding:0 var(--rand)}
