@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 32;
+const VERSION = 33;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -314,6 +314,13 @@ const DAY_MS = 86400_000, FOREVER = 100 * 365 * DAY_MS, RANK_SLOTS = 6, HOLDER_M
 const dbError = e => { console.error('THHO-Netz', e); return fail('Der Speicher antwortet gerade nicht. Bitte gleich noch einmal versuchen.', 500); };
 const PERMS = ['assign', 'edit', 'kick', 'ban'];
 const DEFAULT_RANKS = [['Owner', '#ff5555'], ['Admin', '#ff9f43'], ['Moderator', '#4da3ff'], ['Supporter', '#3ddc97'], ['Builder', '#f5d442'], ['VIP', '#c084fc']];
+// Team-Ränge (nur der Besitzer legt sie fest): welche Panel-Bereiche ein Team-Mitglied sieht. Der Besitzer sieht immer alles.
+const TEAM_SECTIONS = ['players', 'ranks', 'servers', 'bans', 'codes', 'logs'];
+const DEFAULT_TEAM_RANKS = [
+  { id: 'admin', name: 'Admin', color: '#ff5555', sections: ['players', 'ranks', 'servers', 'bans', 'codes', 'logs'] },
+  { id: 'mod', name: 'Moderator', color: '#4da3ff', sections: ['players', 'bans', 'logs'] },
+  { id: 'sup', name: 'Supporter', color: '#3ddc97', sections: ['players'] },
+];
 const txt = (v, n) => String(v ?? '').replace(/[<>\u00a7\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 const cleanUuid = v => { const u = String(v || '').replace(/-/g, '').toLowerCase(); return uuidOk(u) ? u : ''; };
 const nameOk = n => /^[A-Za-z0-9_]{1,16}$/.test(n || '');
@@ -430,6 +437,32 @@ async function spView(store, uuid, name) {
   return Object.keys(out).length ? out : null;
 }
 async function teamPerms(store, uuid) { const t = await store.get(['team', uuid]); return t ? t.perms || [] : []; }
+// Team-Ränge laden (Standard, bis der Besitzer eigene speichert) und den Rang eines Mitglieds finden.
+async function teamRanks(store) { const r = await store.get(['tr']); return Array.isArray(r) && r.length ? r : DEFAULT_TEAM_RANKS; }
+/** Admins und Team-Mitglieder: gegen sie darf nur der Besitzer vorgehen. */
+async function isTeamMember(store, uuid) {
+  if (await store.get(['trole', uuid])) return true;
+  for (const n of adminNames()) { const a = await store.get(['name', n]); if (a && a.uuid === uuid) return true; }
+  return adminNames().includes(String(await knownName(store, uuid)).toLowerCase());
+}
+/** Bringt der Team-Rang das Recht für diesen Befehl mit? sections = angekreuzte Bereiche, b = Eingaben. */
+function rankAllows(sections, p, b) {
+  const has = (...k) => k.some(x => sections.includes(x));
+  switch (p) {
+    case '/admin/dash': case '/admin/online': case '/admin/servers': return sections.length > 0;
+    case '/admin/players': return has('players', 'ranks', 'bans', 'codes');
+    case '/admin/banlog': return has('players', 'bans');
+    case '/admin/act': return has('players') && ['msg', 'kick'].includes(b.kind);
+    case '/admin/bans': case '/admin/ban': case '/admin/unban': return has('bans');
+    case '/admin/members': case '/admin/rank': return has('ranks');
+    case '/admin/server/save': return has('servers') || (has('ranks') && !!b.id && !('name' in b) && !('addrs' in b));
+    case '/admin/server/delete': return has('servers');
+    case '/admin/creators': case '/admin/creator': case '/admin/creator/save': case '/admin/creator/delete': return has('codes');
+    case '/admin/log': case '/admin/intrusions': return has('logs');
+    default: return false;
+  }
+}
+async function teamRankOf(store, uuid) { const a = await store.get(['trole', uuid]); if (!a) return null; return (await teamRanks(store)).find(r => r.id === a.rankId) || null; }
 async function rainStatus(store) {
   const r = await store.get(['rain']); if (!r) return null;
   const ps = (await store.list(['rainp', r.id])).filter(Boolean);
@@ -575,7 +608,7 @@ async function extrasApi(store, req, p, ctx) {
     if (!may(need) || (b.kind === 'pro' && !owner)) return denied();
     if (!owner && b.kind === 'crystals' && (arg > 5000 || arg < 0)) return fail('Du darfst höchstens 5.000 Kristalle auf einmal verschenken.', 403);
     const t = await target(); if (!t) return unknown();
-    if (b.kind === 'kick' && adminNames().includes(t.name.toLowerCase())) return fail('Dieser Spieler steht nicht unter dir.', 403);
+    if (b.kind === 'kick' && !owner && await isTeamMember(store, t.to)) return fail('Dieser Spieler steht nicht unter dir.', 403);
     if (b.kind === 'pro') await store.set(['grant', t.to], { pro: arg === 'on', by: me.name, at: Date.now() });
     await pushInbox(store, t.to, { from: me.name, kind: b.kind, arg });
     await alog(store, me, 'act.' + b.kind, { to: t.to, name: t.name, arg });
@@ -667,7 +700,7 @@ async function creatorApi(store, req, p) {
 // ---------- Neue Admin-Befehle ----------
 /** ctx: { me, isAdmin, rights } – alles wird hier am Server geprüft, die Oberflächen blenden nur aus. */
 async function manageApi(store, req, p, ctx) {
-  const { me, isAdmin, rights } = ctx;
+  const { me, isAdmin, rights } = ctx, main = ctx.main ?? isAdmin; // main: Haupt-Admin, nicht nur Team-Rang
   const post = req.method === 'POST';
   const right = (srv, perm) => rights.find(r => r.id === srv && r.perms.includes(perm)) || null;
   const denied = () => fail('Dafür fehlt dir das Recht.', 403);
@@ -682,7 +715,67 @@ async function manageApi(store, req, p, ctx) {
     return !m || m.rank > r.rank;
   };
 
-  if (p === '/admin/me') return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights, owner: isOwner(me), team: isOwner(me) ? TEAM_PERMS : await teamPerms(store, me.uuid) });
+  if (p === '/admin/me') {
+    const owner = isOwner(me);
+    const tb = owner ? null : await store.get(['tban', me.uuid]);
+    const tr = owner ? null : await teamRankOf(store, me.uuid);
+    return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights, owner, team: owner ? TEAM_PERMS : await teamPerms(store, me.uuid),
+      sections: owner ? TEAM_SECTIONS : (tr ? tr.sections : (isAdmin ? TEAM_SECTIONS : [])),
+      teamRank: tr ? { id: tr.id, name: tr.name, color: tr.color } : null,
+      teamBanned: tb ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0, full: !!tb.full } : null });
+  }
+  // ---------- Team: Ränge, Zuordnung, Team-Bann (nur der Besitzer) ----------
+  if (p.startsWith('/admin/team')) {
+    if (!isOwner(me)) return denied();
+    const nameOf = async b => { const to = cleanUuid(b.to); if (!to) return null; const name = await knownName(store, to) || (nameOk(b.name) ? b.name : ''); return name ? { to, name } : null; };
+    if (p === '/admin/team') { // Übersicht
+      const roles = (await store.list(['trole'])).filter(Boolean), bans = (await store.list(['tban'])).filter(Boolean);
+      return json({ ranks: await teamRanks(store), sections: TEAM_SECTIONS, owner: ownerName(), admins: adminNames(),
+        members: roles.map(r => ({ uuid: r.uuid, name: r.name, rankId: r.rankId, at: r.at })).sort((a, b) => (b.at || 0) - (a.at || 0)),
+        bans: bans.map(b => ({ uuid: b.uuid, name: b.name, reason: b.reason || '', by: b.by || '', at: b.at || 0, full: !!b.full, ask: !!b.ask, tries: b.tries || 0, last: b.last || 0, what: b.what || '' })).sort((a, b) => (b.at || 0) - (a.at || 0)) });
+    }
+    if (p === '/admin/team/ranks' && post) {
+      const b = await body(req), seen = new Set();
+      const list = (Array.isArray(b.ranks) ? b.ranks : []).map(r => {
+        let id = String(r.id || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || randomToken().slice(0, 8);
+        while (seen.has(id)) id += 'x'; seen.add(id);
+        return { id, name: txt(r.name, 24) || 'Rang', color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : '#4da3ff', sections: TEAM_SECTIONS.filter(s => Array.isArray(r.sections) && r.sections.includes(s)) };
+      }).slice(0, 12);
+      await store.set(['tr'], list);
+      await alog(store, me, 'team.ranks', { n: list.length });
+      return json({ ok: true, ranks: list });
+    }
+    if (p === '/admin/team/assign' && post) {
+      const b = await body(req), t = await nameOf(b); if (!t) return fail('Spieler unbekannt');
+      if (t.name.toLowerCase() === ownerName()) return fail('Du bist der Besitzer und hast immer vollen Zugang.');
+      if (!b.rankId) { await store.del(['trole', t.to]); await alog(store, me, 'team.assign.off', { to: t.to, name: t.name }); return json({ ok: true }); }
+      const r = (await teamRanks(store)).find(x => x.id === b.rankId); if (!r) return fail('Diesen Team-Rang gibt es nicht.');
+      await store.set(['trole', t.to], { uuid: t.to, name: t.name, rankId: r.id, at: Date.now(), by: me.name });
+      await alog(store, me, 'team.assign', { to: t.to, name: t.name, rank: r.name });
+      return json({ ok: true, rank: r.name });
+    }
+    if (p === '/admin/team/ban' && post) {
+      const b = await body(req), t = await nameOf(b); if (!t) return fail('Spieler unbekannt');
+      if (t.name.toLowerCase() === ownerName()) return fail('Dich selbst kannst du nicht aus dem Team sperren.');
+      await store.set(['tban', t.to], { uuid: t.to, name: t.name, reason: txt(b.reason, 120), by: me.name, at: Date.now() });
+      await alog(store, me, 'team.ban', { to: t.to, name: t.name, reason: txt(b.reason, 120) });
+      return json({ ok: true });
+    }
+    if (p === '/admin/team/full' && post) { // Antrag nach Einbruchsversuch: ganzen Launcher sperren, ablehnen oder zurücknehmen
+      const b = await body(req), to = cleanUuid(b.to), tb = to && await store.get(['tban', to]); if (!tb) return fail('Dieser Spieler ist nicht aus dem Team gesperrt.', 404);
+      Object.assign(tb, { full: b.on === true, ask: false });
+      await store.set(['tban', to], tb);
+      await alog(store, me, tb.full ? 'team.full' : 'team.full.off', { to, name: tb.name });
+      return json({ ok: true, full: tb.full });
+    }
+    if (p === '/admin/team/unban' && post) {
+      const b = await body(req), to = cleanUuid(b.to); if (!to) return fail('Spieler unbekannt');
+      await store.del(['tban', to]);
+      await alog(store, me, 'team.unban', { to, name: await knownName(store, to) });
+      return json({ ok: true });
+    }
+    return fail('Unbekannter Team-Befehl', 404);
+  }
 
   if (p === '/admin/players') {
     const b = post ? await body(req) : {};
@@ -738,7 +831,7 @@ async function manageApi(store, req, p, ctx) {
           o.name = nm;
         }
         if ('color' in n) { if (!HEX.test(n.color || '')) return fail('Ungültige Farbe – bitte so: #ff5555'); o.color = n.color.toLowerCase(); }
-        if ('perms' in n) { if (!isAdmin) return fail('Rechte darf nur ein Haupt-Admin ändern.', 403); o.perms = PERMS.filter(x => Array.isArray(n.perms) && n.perms.includes(x)); }
+        if ('perms' in n) { if (!main) return fail('Rechte darf nur ein Haupt-Admin ändern.', 403); o.perms = PERMS.filter(x => Array.isArray(n.perms) && n.perms.includes(x)); }
       }
       const names = s.ranks.map(x => x.name.toLowerCase()).filter(Boolean);
       if (new Set(names).size !== names.length) return fail('Zwei Ränge haben denselben Namen.', 409);
@@ -808,7 +901,7 @@ async function manageApi(store, req, p, ctx) {
     const reason = txt(b.reason, 80) || 'Kein Grund angegeben';
     const until = mins > 0 && mins <= 1440 * 366 ? now + mins * 60000 : mins === 0 ? now + FOREVER : 0;
     if (!until) return fail('Ungültige Dauer');
-    if (await isMainAdmin(to)) return fail('Admins können nicht gesperrt werden.', 403);
+    if (!isOwner(me) && await isTeamMember(store, to)) return fail('Nur der Besitzer darf Team-Mitglieder sperren.', 403);
     const cur = await activeBan(store, to);
     if (!isAdmin) {
       const r = right(srv, 'ban');
@@ -821,7 +914,7 @@ async function manageApi(store, req, p, ctx) {
     const name = known || given;
     if (!name) return fail('Spieler unbekannt');
     // Internetanschluss mitsperren: nur Haupt-Admins. Ältere Clients schicken „ip“ nicht mit und sperren ihn wie bisher.
-    const wantIp = isAdmin && ('ip' in b ? b.ip === true : true);
+    const wantIp = main && ('ip' in b ? b.ip === true : true);
     const ipTagV = wantIp ? await store.get(['ip', to]) : null;
     if (cur && cur.ip && cur.ip !== ipTagV) await dropIpBan(store, cur);
     const rec = { uuid: to, until, reason, by: me.name, byUuid: me.uuid, at: now, name, ip: ipTagV || '', ...(isAdmin ? {} : { srv }) };
@@ -840,6 +933,7 @@ async function manageApi(store, req, p, ctx) {
     if (!to) return fail('Spieler unbekannt');
     const rec = await activeBan(store, to);
     if (!rec) return json({ ok: true, already: true });
+    if (!isOwner(me) && await isTeamMember(store, to)) return fail('Nur der Besitzer darf Team-Mitglieder entsperren.', 403);
     if (!isAdmin && !(rec.srv && right(rec.srv, 'ban') && (await mayTouch(right(rec.srv, 'ban'), to)))) return fail('Diese Sperre kann nur ein Haupt-Admin aufheben.', 403);
     await store.del(['ban', to]);
     if (rec.ip) await dropIpBan(store, rec);
@@ -881,7 +975,7 @@ async function manageApi(store, req, p, ctx) {
       bans: (await store.list(['ban'])).filter(v => v && v.until > now).length,
       codes: codes.length, codesActive: codes.filter(c => c.active).length,
       servers: await store.count(['srv']),
-      log: (await store.list(['alog'], 8)).filter(Boolean).reverse(),
+      log: ctx.logs === false ? [] : (await store.list(['alog'], 8)).filter(Boolean).reverse(),
     });
   }
 
@@ -1047,6 +1141,11 @@ async function handle(req) {
   }
 
   // Bann-Abfrage: Darf dieses Konto (oder diese IP) über den THHO-Launcher spielen?
+  if (p === '/teamstatus') { // Hat der Besitzer den ganzen Launcher gesperrt? (nur nach Einbruchsversuch und Freigabe)
+    const me = await who(req); if (!me) return fail('Bitte neu anmelden', 401);
+    const tb = isOwner(me) ? null : await store.get(['tban', me.uuid]);
+    return json({ lock: tb && tb.full ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 } : null });
+  }
   if (p === '/banstatus') {
     const me = await who(req);
     if (!me) return fail('Bitte neu anmelden', 401);
@@ -1486,14 +1585,27 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     const me = await who(req);
     if (!me) return fail('Bitte neu anmelden', 401);
     const admins = String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-    const isAdmin = admins.includes(String(me.name).toLowerCase());
+    const main = admins.includes(String(me.name).toLowerCase());
+    // Team-Rang: bringt seine Rechte direkt mit. Wer einen hat, darf genau das Angekreuzte, auch als Haupt-Admin. Den Besitzer betrifft das nie.
+    const tRank = isOwner(me) ? null : await teamRankOf(store, me.uuid);
+    const viaRank = !!tRank && p !== '/admin/me' && rankAllows(tRank.sections || [], p, req.method === 'POST' ? await body(req.clone()) : {});
+    const isAdmin = tRank && p !== '/admin/me' ? viaRank : main;
     const rights = isAdmin ? [] : await rankRights(store, me.uuid);
+    // Team-Bann: Wer vom Besitzer aus dem Team gesperrt wurde, kommt in nichts mehr rein (Ban-Screen).
+    // Nur „/admin/me“ bleibt offen, damit das Panel den Ban-Screen zeigen kann. Der Besitzer ist nie gesperrt.
+    if (!isOwner(me) && p !== '/admin/me') {
+      const tb = await store.get(['tban', me.uuid]);
+      if (tb) {
+        // Zählt als Einbruchsversuch und stellt beim Besitzer den Antrag, den ganzen Launcher zu sperren (nur er entscheidet).
+        const now = Date.now(); if (now - (tb.last || 0) > 60_000 || !tb.ask) await store.set(['tban', me.uuid], { ...tb, tries: (tb.tries || 0) + 1, last: now, what: p, ask: !tb.full });
+        await logIntrusion(store, req, me, 'Aus dem Team gesperrt, versucht: ' + p); return json({ error: 'Du bist aus dem Team gesperrt.', teamBanned: true, reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 }, 403); }
+    }
     if (p.startsWith('/admin/x/')) {
       const owner = isOwner(me), team = owner ? TEAM_PERMS : await teamPerms(store, me.uuid);
-      if (owner || team.length || isAdmin) { try { return await extrasApi(store, req, p, { me, owner, team }); } catch (e) { return dbError(e); } }
+      if (owner || team.length || main) { try { return await extrasApi(store, req, p, { me, owner, team }); } catch (e) { return dbError(e); } }
       await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403);
     }
-    if (isAdmin || rights.length || p === '/admin/me') { try { const r = await manageApi(store, req, p, { me, isAdmin, rights }); if (r) return r; } catch (e) { return dbError(e); } }
+    if (isAdmin || rights.length || p === '/admin/me') { try { const r = await manageApi(store, req, p, { me, isAdmin, rights, main: main && !tRank, logs: tRank ? (tRank.sections || []).includes('logs') : undefined }); if (r) return r; } catch (e) { return dbError(e); } }
     // Rang-Inhaber mit „kick“ dürfen Nachrichten schicken und kicken, sonst nichts
     let holder = null;
     if (!isAdmin && rights.length && p === '/admin/act' && req.method === 'POST') {
@@ -1504,8 +1616,9 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       holder = r;
     }
     if (!isAdmin && rights.length && !holder) return fail('Dafür fehlt dir das Recht.', 403);
+    if (tRank && !isAdmin && !holder) return fail('Dafür fehlt deinem Team-Rang das Recht.', 403);
     if (!isAdmin && !holder) { await logIntrusion(store, req, me, 'Admin-Befehl ' + p); return fail('Kein Admin', 403); }
-    if (p === '/admin/intrusions') return json({ list: (await store.list(['intrude'], 200)).reverse() });
+    if (p === '/admin/intrusions') return json({ list: (await store.list(['intrude'], 200)).reverse().map(v => (tRank ? { ...v, ip: '', ipFull: '' } : v)) }); // IP-Adressen sehen nur Haupt-Admins
     if (p === '/admin/online') {
       // Admins sehen auch Spieler, die sich auf „Unsichtbar“ gestellt haben
       const all = (await allPlayers(store)).filter(v => v.seen && Date.now() - v.seen < 150_000);
@@ -1517,6 +1630,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       if (!uuidOk(to)) return fail('Spieler unbekannt');
       const arg = Object.prototype.hasOwnProperty.call(ACT_KINDS, b.kind) ? ACT_KINDS[b.kind](b.arg) : null;
       if (arg === null) return fail('Ungültige Aktion');
+      if (['kick', 'close', 'take'].includes(b.kind) && !isOwner(me) && await isTeamMember(store, to)) return fail('Gegen Team-Mitglieder darf nur der Besitzer vorgehen.', 403);
       // Pro wird zusätzlich am Server gemerkt, damit der Launcher es beim nächsten Start auch weiß
       if (b.kind === 'pro') await store.set(['grant', to], { pro: arg === 'on', by: me.name, at: Date.now() });
       const box = (await store.get(['inbox', to])) || [];
