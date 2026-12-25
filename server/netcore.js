@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 34;
+const VERSION = 35;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -107,7 +107,7 @@ async function body(req) { try { const t = await req.text(); return t.length > 8
 async function sha256hex(t) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 function clientIp(req) { const h = req.headers; return (h.get('cf-connecting-ip') || h.get('x-forwarded-for') || h.get('x-real-ip') || '').split(',')[0].trim(); }
 /** IP als kurzes Kürzel (Hash) – zum Erkennen von Bann-Umgehung. Die echte IP wird nur bei Einbruchsversuchen gespeichert (logIntrusion). */
-async function ipTag(req) { const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
+async function ipTag(req, me) { if (me && me.uuid === TEST_ID) return ''; const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
 
 // ---------- Einladungen: Belohnung für den Werber erst nach 1 Stunde Spielzeit des Freundes ----------
 const INVITE_REWARD = 75, INVITE_PLAY_MS = 60 * 60 * 1000, INVITE_MONTH_MAX = 10;
@@ -172,6 +172,13 @@ async function notify(uuid, n) {
   return want.length;
 }
 
+// ---------- Testkonto des Besitzers: gibt es nur im THHO-Netz, nie bei Minecraft ----------
+// Der Bindestrich im Namen und die ID sind bei echten Konten unmöglich, es kann also nie jemand anderem gehören.
+// Seine Internet-Adresse wird nie gespeichert: Es läuft auf dem PC des Besitzers, ein Bann würde sonst ihn selbst treffen.
+const TEST_ID = '7e570000000000000000000000000001', TEST_NAME = 'Test-Konto', TEST_MS = 12 * 60 * 60_000;
+/** Das darf ein Testkonto nicht: alles, was bei echten Spielern oder nach außen ankommt. */
+const TEST_GATE = ['/ai', '/chat/', '/media/', '/friends/', '/cape/', '/invite/', '/bridge/', '/creator', '/pair/', '/event/', '/rain/', '/entry', '/bonus', '/honeypot'];
+const TEST_ADMIN = ['/admin/me', '/admin/mytask', '/admin/dash', '/admin/players', '/admin/bans', '/admin/banlog', '/admin/log', '/admin/online', '/admin/intrusions', '/admin/servers', '/admin/members', '/admin/creators', '/admin/creator', '/admin/ban', '/admin/unban'];
 async function who(req) {
   const a = req.headers.get('authorization') || '';
   const tok = a.startsWith('Bearer ') ? a.slice(7) : '';
@@ -289,7 +296,7 @@ async function verifyCertAuth(b) {
 // ---------------- Honeypot: Wer versucht, an Admin-Funktionen zu kommen? ----------------
 const adminNames = () => String(globalThis.__THHO_ADMINS || env('THHO_ADMINS')).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 async function logIntrusion(store, req, me, reason) {
-  if (!me || adminNames().includes(String(me.name).toLowerCase())) return;
+  if (!me || me.uuid === TEST_ID || adminNames().includes(String(me.name).toLowerCase())) return;
   const p = (await store.get(['p', me.uuid])) || {};
   // Nur bei Einbruchsversuchen wird die echte IP gespeichert (Beweis für eine Anzeige, 90 Tage) – bei normalen Spielern nie.
   const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
@@ -831,6 +838,26 @@ async function manageApi(store, req, p, ctx) {
         bans: bans.map(b => ({ uuid: b.uuid, name: b.name, reason: b.reason || '', by: b.by || '', at: b.at || 0, full: !!b.full, ask: !!b.ask, tries: b.tries || 0, last: b.last || 0 })).sort((a, b) => b.at - a.at),
         tasks: (await store.list(['ttask'], 200)).filter(Boolean).reverse(), news: (await store.list(['tnews'], 50)).filter(Boolean).reverse() });
     }
+    if (p === '/admin/team/test') { // Stand des Testkontos, dazu anmelden, abmelden, zurücksetzen
+      const b = post ? await body(req) : {}, old = await store.get(['testtok']);
+      const fresh = v => store.set(['p', TEST_ID], { cape: null, emote: null, emoteAt: 0, seen: 0, ...v, uuid: TEST_ID, name: TEST_NAME, privacy: { public: false, live: false, showServer: false, showPlaytime: false, allowJoin: false } }, 60 * DAY_MS).then(() => { cacheAll.t = 0; });
+      if (!await store.get(['p', TEST_ID])) await fresh({});
+      if (b.act === 'open') {
+        if (old) await store.del(['tok', old]);
+        const token = randomToken(); await store.set(['tok', token], { uuid: TEST_ID, name: TEST_NAME }, TEST_MS); await store.set(['testtok'], token, TEST_MS);
+        return json({ ok: true, token, uuid: TEST_ID, name: TEST_NAME });
+      }
+      if (b.act === 'close' || b.act === 'reset') { if (old) await store.del(['tok', old]); await store.del(['testtok']); }
+      if (b.act === 'reset') {
+        for (const k of [['ban', TEST_ID], ['banname', TEST_ID], ['tban', TEST_ID], ['tpause', TEST_ID], ['trole', TEST_ID], ['tnote', TEST_ID], ['team', TEST_ID], ['inbox', TEST_ID]]) await store.del(k);
+        for (const w of (await store.list(['twarn', TEST_ID], 100)).filter(Boolean)) if (w.id) await store.del(['twarn', TEST_ID, w.id]);
+        await fresh({});
+      }
+      const now = Date.now(), v = await store.get(['p', TEST_ID]), ban = await activeBan(store, TEST_ID), tb = await store.get(['tban', TEST_ID]), pz = await store.get(['tpause', TEST_ID]), role = await store.get(['trole', TEST_ID]);
+      return json({ ok: true, uuid: TEST_ID, name: TEST_NAME, open: !!(await store.get(['testtok'])), online: !!(v && v.seen && now - v.seen < 150_000), rankId: role ? role.rankId : '',
+        warns: (await store.list(['twarn', TEST_ID], 100)).filter(Boolean).length, pause: pz && pz.until > now ? { until: pz.until, reason: pz.reason || '' } : null,
+        tban: tb ? { full: !!tb.full, ask: !!tb.ask, reason: tb.reason || '' } : null, ban: ban ? { until: ban.until, reason: ban.reason || '' } : null });
+    }
     if (p === '/admin/team/cfg' && post) {
       const b = await body(req), c = await teamCfg(store), was = c.freeze, n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0));
       if ('freeze' in b) c.freeze = b.freeze === true; if ('reason' in b) c.reason = b.reason === true;
@@ -1019,6 +1046,7 @@ async function manageApi(store, req, p, ctx) {
     if (known && given && known.toLowerCase() !== given.toLowerCase()) return fail(`Diese ID gehört zu ${known}, nicht zu ${given}. Bitte neu suchen.`, 409);
     const name = known || given;
     if (!name) return fail('Spieler unbekannt');
+    if (me.uuid === TEST_ID) return fail(`Test bestanden: Du dürftest ${name} sperren. Mit dem Testkonto wird aber niemand wirklich gesperrt.`, 409);
     // Internetanschluss mitsperren: nur Haupt-Admins. Ältere Clients schicken „ip“ nicht mit und sperren ihn wie bisher.
     const wantIp = main && ('ip' in b ? b.ip === true : true);
     const ipTagV = wantIp ? await store.get(['ip', to]) : null;
@@ -1042,6 +1070,7 @@ async function manageApi(store, req, p, ctx) {
     if (!rec) return json({ ok: true, already: true });
     if (!isOwner(me) && await isTeamMember(store, to)) return fail('Nur der Besitzer darf Team-Mitglieder entsperren.', 403);
     if (!isAdmin && !(rec.srv && right(rec.srv, 'ban') && (await mayTouch(right(rec.srv, 'ban'), to)))) return fail('Diese Sperre kann nur ein Haupt-Admin aufheben.', 403);
+    if (me.uuid === TEST_ID) return fail('Test bestanden: Du dürftest diese Sperre aufheben. Mit dem Testkonto ändert sich aber nichts.', 409);
     await store.del(['ban', to]);
     if (rec.ip) await dropIpBan(store, rec);
     // Noch nicht abgeholte Bann-Nachricht zurückziehen, sonst schließt sich das Spiel nach dem Entbannen trotzdem
@@ -1199,6 +1228,10 @@ async function handle(req) {
     return json({ token, uuid: prof.id, name: prof.name });
   }
 
+  if (TEST_GATE.some(g => p === g || p.startsWith(g)) || p.startsWith('/admin/')) {
+    const me = await who(req);
+    if (me && me.uuid === TEST_ID && !TEST_ADMIN.includes(p)) return fail('Das geht mit dem Testkonto nicht, weil es echte Spieler treffen würde.', 403);
+  }
   if (req.method === 'POST' && BAN_GATE.some(g => p === g || (g.endsWith('/') && p.startsWith(g)))) {
     const me = await who(req), ban = me && await activeBan(store, me.uuid);
     if (ban) return fail('Du bist im THHO Client gesperrt: ' + (ban.reason || 'Kein Grund angegeben'), 403);
@@ -1256,17 +1289,17 @@ async function handle(req) {
   if (p === '/banstatus') {
     const me = await who(req);
     if (!me) return fail('Bitte neu anmelden', 401);
-    const tag = await ipTag(req);
+    const tag = await ipTag(req, me);
     if (tag) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
     // Start-Knopf: echte IP mit Name und Uhrzeit für den Admin-Bereich merken (60 Tage)
-    { const ip = clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
-      if (ip) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, ip, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 1000 * 60 * 60 * 24 * 60); } }
+    { const ip = me.uuid === TEST_ID ? '' : clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
+      if (ip && !url.searchParams.has('still')) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, ip, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 1000 * 60 * 60 * 24 * 60); } }
     let until = 0, reason = '', by = '';
     const ban = await store.get(['ban', me.uuid]);
     if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
     if (!until && tag) { const bip = await store.get(['banip', tag]); if (bip && bip.until > now) { until = bip.until; reason = bip.reason || ''; by = 'Bann-Umgehung'; } }
-    return json({ banned: until > now, until, reason, by });
+    return json({ banned: until > now, until, reason, by, ...(me.uuid === TEST_ID ? { test: true } : {}) });
   }
 
   // Abfrage für Spieler in der Nähe: { ids: [uuid ohne Striche, …] }
@@ -1386,7 +1419,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
   // ---------------- Bestenliste, Live, Profile ----------------
   if (p === '/leaderboard') {
     const range = url.searchParams.get('range') === 'total' ? 'total' : 'week';
-    const all = (await allPlayers(store)).filter(v => priv(v).showPlaytime && priv(v).public && v.stats);
+    const all = (await allPlayers(store)).filter(v => v.uuid !== TEST_ID && priv(v).showPlaytime && priv(v).public && v.stats);
     const top = all.sort((a, b) => (b.stats[range] || 0) - (a.stats[range] || 0)).slice(0, 50)
       .map((v, i) => ({ rank: i + 1, uuid: v.uuid, name: v.name, pro: !!v.pro, ms: v.stats[range] || 0, online: !!isOnline(v) }));
     return json({ range, players: top });
