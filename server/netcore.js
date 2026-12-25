@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 33;
+const VERSION = 34;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -445,10 +445,42 @@ async function isTeamMember(store, uuid) {
   for (const n of adminNames()) { const a = await store.get(['name', n]); if (a && a.uuid === uuid) return true; }
   return adminNames().includes(String(await knownName(store, uuid)).toLowerCase());
 }
+// ---------- Team-Zentrale: Regeln, Pausen, Verwarnungen, Aufgaben, Aushang ----------
+// tcfg → Regeln, tpause|uuid → Pause, twarn|uuid|zeit → Verwarnungen, tnote|uuid → Notiz (sieht nur der Besitzer), ttask|id, tnews|id, tcnt|uuid|tag → Sperren pro Tag
+const TEAM_CFG = { freeze: false, maxBan: 0, reason: false, perDay: 0, strikes: 3, pauseDays: 7 };
+async function teamCfg(store) { return { ...TEAM_CFG, ...((await store.get(['tcfg'])) || {}) }; }
+const dayKey = () => new Date().toISOString().slice(0, 10);
+/** Ruhen die Team-Rechte gerade? Notbremse (alle) oder Pause (einer). */
+async function teamHold(store, uuid) {
+  if ((await teamCfg(store)).freeze) return { kind: 'freeze' };
+  const p = await store.get(['tpause', uuid]);
+  return p && p.until > Date.now() ? { kind: 'pause', until: p.until, reason: p.reason || '' } : null;
+}
+const taskFor = (t, uuid, rankId) => t.to === 'all' || t.to === 'u:' + uuid || (!!rankId && t.to === 'r:' + rankId);
+/** Was ein Team-Mitglied selbst sieht: Aushang, eigene Aufgaben, eigene Verwarnungen, geltende Grenzen. */
+async function crewOf(store, uuid, rankId) {
+  const cfg = await teamCfg(store);
+  return { hold: await teamHold(store, uuid), strikes: cfg.strikes, limits: { maxBan: cfg.maxBan, perDay: cfg.perDay, reason: cfg.reason },
+    warns: (await store.list(['twarn', uuid], 100)).filter(Boolean).reverse(),
+    news: (await store.list(['tnews'], 50)).filter(Boolean).sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.at - a.at),
+    tasks: (await store.list(['ttask'], 200)).filter(t => t && taskFor(t, uuid, rankId)).reverse().map(t => ({ id: t.id, text: t.text, due: t.due || 0, at: t.at, done: !!(t.done || {})[uuid] })) };
+}
+/** Alle im Team: Mitglieder mit Rang und Haupt-Admins, ohne den Besitzer. */
+async function teamMembers(store) {
+  const out = new Map();
+  for (const r of (await store.list(['trole'])).filter(Boolean)) if (String(r.name).toLowerCase() !== ownerName()) out.set(r.uuid, { uuid: r.uuid, name: r.name, rankId: r.rankId, at: r.at || 0, main: false });
+  for (const n of adminNames().slice(1)) {
+    const a = await store.get(['name', n]); if (!a || !a.uuid) continue;
+    const cur = out.get(a.uuid); if (cur) cur.main = true; else out.set(a.uuid, { uuid: a.uuid, name: (await knownName(store, a.uuid)) || n, rankId: '', at: 0, main: true });
+  }
+  return [...out.values()];
+}
+
 /** Bringt der Team-Rang das Recht für diesen Befehl mit? sections = angekreuzte Bereiche, b = Eingaben. */
 function rankAllows(sections, p, b) {
   const has = (...k) => k.some(x => sections.includes(x));
   switch (p) {
+    case '/admin/mytask': return true;
     case '/admin/dash': case '/admin/online': case '/admin/servers': return sections.length > 0;
     case '/admin/players': return has('players', 'ranks', 'bans', 'codes');
     case '/admin/banlog': return has('players', 'bans');
@@ -722,7 +754,14 @@ async function manageApi(store, req, p, ctx) {
     return json({ admin: isAdmin, perms: PERMS, servers: isAdmin ? undefined : rights, owner, team: owner ? TEAM_PERMS : await teamPerms(store, me.uuid),
       sections: owner ? TEAM_SECTIONS : (tr ? tr.sections : (isAdmin ? TEAM_SECTIONS : [])),
       teamRank: tr ? { id: tr.id, name: tr.name, color: tr.color } : null,
-      teamBanned: tb ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0, full: !!tb.full } : null });
+      teamBanned: tb ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0, full: !!tb.full } : null,
+      crew: !owner && !tb && (tr || isAdmin) ? await crewOf(store, me.uuid, tr && tr.id) : null });
+  }
+  if (p === '/admin/mytask' && post) { // eigene Aufgabe abhaken
+    const b = await body(req), tr = await teamRankOf(store, me.uuid), k = ['ttask', String(b.id || '')], t = await store.get(k);
+    if (!t || !taskFor(t, me.uuid, tr && tr.id)) return fail('Diese Aufgabe gibt es nicht mehr.', 404);
+    t.done = t.done || {}; if (b.done) t.done[me.uuid] = { name: me.name, at: Date.now() }; else delete t.done[me.uuid];
+    await store.set(k, t); return json({ ok: true });
   }
   // ---------- Team: Ränge, Zuordnung, Team-Bann (nur der Besitzer) ----------
   if (p.startsWith('/admin/team')) {
@@ -773,6 +812,66 @@ async function manageApi(store, req, p, ctx) {
       await store.del(['tban', to]);
       await alog(store, me, 'team.unban', { to, name: await knownName(store, to) });
       return json({ ok: true });
+    }
+    // ---------- Team-Zentrale ----------
+    if (p === '/admin/team/hub') { // alles auf einmal
+      const now = Date.now(), list = await teamMembers(store), bans = (await store.list(['tban'])).filter(Boolean), all = new Map((await allPlayers(store)).map(v => [v.uuid, v]));
+      const ids = new Set([...list.map(m => m.uuid), ...bans.map(b => b.uuid)]);
+      const log = (await store.list(['alog'], 3000)).filter(e => e && (ids.has(e.byUuid) || /^(team\.|x\.team)/.test(e.act))).reverse();
+      const pauses = await store.many(list.map(m => ['tpause', m.uuid])), notes = await store.many(list.map(m => ['tnote', m.uuid])), perms = await store.many(list.map(m => ['team', m.uuid])), counts = await store.many(list.map(m => ['tcnt', m.uuid, dayKey()]));
+      const warns = await Promise.all(list.map(m => store.list(['twarn', m.uuid], 100)));
+      const members = list.map((m, i) => {
+        const v = all.get(m.uuid) || {}, on = !!(v.seen && now - v.seen < 150_000), mine = log.filter(e => e.byUuid === m.uuid), pz = pauses[i];
+        return { ...m, online: on, ingame: on && v.status === 'ingame', server: on ? v.server || null : null, seen: v.seen || 0, pause: pz && pz.until > now ? { until: pz.until, reason: pz.reason || '' } : null,
+          note: (notes[i] && notes[i].text) || '', perms: (perms[i] && perms[i].perms) || [], warns: warns[i].filter(Boolean).reverse(), banned: bans.some(b => b.uuid === m.uuid), bansToday: counts[i] || 0,
+          acts7: mine.filter(e => now - e.at < 7 * DAY_MS).length, acts30: mine.filter(e => now - e.at < 30 * DAY_MS).length, last: mine[0] ? mine[0].at : 0 };
+      });
+      const tries = (await store.list(['intrude'], 300)).filter(v => v && /Team gesperrt|Passwort|entsperrt/.test(v.reason || '')).reverse().slice(0, 60).map(v => ({ name: v.name || '', uuid: v.uuid || '', at: v.at || 0, reason: v.reason }));
+      return json({ now, owner: { name: me.name, uuid: me.uuid }, ranks: await teamRanks(store), sections: TEAM_SECTIONS, extras: TEAM_PERMS, cfg: await teamCfg(store), members, log: log.slice(0, 1500), tries,
+        bans: bans.map(b => ({ uuid: b.uuid, name: b.name, reason: b.reason || '', by: b.by || '', at: b.at || 0, full: !!b.full, ask: !!b.ask, tries: b.tries || 0, last: b.last || 0 })).sort((a, b) => b.at - a.at),
+        tasks: (await store.list(['ttask'], 200)).filter(Boolean).reverse(), news: (await store.list(['tnews'], 50)).filter(Boolean).reverse() });
+    }
+    if (p === '/admin/team/cfg' && post) {
+      const b = await body(req), c = await teamCfg(store), was = c.freeze, n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v)) || 0));
+      if ('freeze' in b) c.freeze = b.freeze === true; if ('reason' in b) c.reason = b.reason === true;
+      if ('maxBan' in b) c.maxBan = n(b.maxBan, 1440 * 366); if ('perDay' in b) c.perDay = n(b.perDay, 500); if ('strikes' in b) c.strikes = n(b.strikes, 20); if ('pauseDays' in b) c.pauseDays = Math.max(1, n(b.pauseDays, 365));
+      await store.set(['tcfg'], c);
+      await alog(store, me, was === c.freeze ? 'team.cfg' : c.freeze ? 'team.freeze' : 'team.freeze.off');
+      return json({ ok: true, cfg: c });
+    }
+    const pause = async (t, until, reason) => {
+      if (until) await store.set(['tpause', t.to], { until, reason, at: Date.now(), by: me.name }, until - Date.now()); else await store.del(['tpause', t.to]);
+      await alog(store, me, until ? 'team.pause' : 'team.pause.off', { to: t.to, name: t.name, ...(reason ? { reason } : {}) });
+    };
+    if (['/admin/team/note', '/admin/team/warn', '/admin/team/unwarn', '/admin/team/pause'].includes(p) && post) {
+      const b = await body(req), t = await nameOf(b); if (!t) return fail('Spieler unbekannt');
+      if (t.to === me.uuid) return fail('Du bist der Besitzer und stehst über den Team-Regeln.');
+      if (p === '/admin/team/note') { const text = txt(b.text, 500); if (text) await store.set(['tnote', t.to], { text, at: Date.now() }); else await store.del(['tnote', t.to]); return json({ ok: true }); }
+      if (!await isTeamMember(store, t.to)) return fail(`${t.name} ist nicht im Team.`);
+      if (p === '/admin/team/pause') { const h = Math.max(0, Math.min(8760, Number(b.hours) || 0)); await pause(t, h ? Date.now() + h * 3600_000 : 0, txt(b.reason, 120)); return json({ ok: true }); }
+      if (p === '/admin/team/unwarn') { await store.del(['twarn', t.to, String(b.id || '')]); await alog(store, me, 'team.unwarn', { to: t.to, name: t.name }); return json({ ok: true }); }
+      const reason = txt(b.reason, 120); if (!reason) return fail('Bitte einen Grund angeben.');
+      const id = stamp(); await store.set(['twarn', t.to, id], { id, at: Date.now(), reason, by: me.name });
+      await alog(store, me, 'team.warn', { to: t.to, name: t.name, reason });
+      await pushInbox(store, t.to, { from: me.name, kind: 'msg', arg: ('Team-Verwarnung: ' + reason).slice(0, 80) });
+      const c = await teamCfg(store), n = await store.count(['twarn', t.to]), auto = c.strikes > 0 && n % c.strikes === 0;
+      if (auto) await pause(t, Date.now() + c.pauseDays * DAY_MS, `${n} Verwarnungen`);
+      return json({ ok: true, count: n, paused: auto ? c.pauseDays : 0 });
+    }
+    if (p === '/admin/team/msg' && post) { // Nachricht ins Spiel: ans ganze Team, einen Rang oder eine Person
+      const b = await body(req), text = txt(b.text, 80), to = String(b.to || ''); if (!text) return fail('Bitte einen Text eingeben.');
+      const list = (await teamMembers(store)).filter(m => to === 'all' || to === 'u:' + m.uuid || (m.rankId && to === 'r:' + m.rankId)); if (!list.length) return fail('Dort ist gerade niemand im Team.');
+      for (const m of list) await pushInbox(store, m.uuid, { from: me.name, kind: 'msg', arg: text });
+      await alog(store, me, 'team.msg', { text, n: list.length }); return json({ ok: true, n: list.length });
+    }
+    if ((p === '/admin/team/news' || p === '/admin/team/task') && post) {
+      const b = await body(req), news = p.endsWith('news'), key = news ? 'tnews' : 'ttask';
+      if (b.del) { await store.del([key, String(b.del)]); return json({ ok: true }); }
+      const text = txt(b.text, news ? 400 : 160); if (!text) return fail('Bitte einen Text eingeben.');
+      if (await store.count([key]) >= (news ? 50 : 200)) return fail('Es sind zu viele Einträge. Bitte lösche erst alte.');
+      const id = stamp(), to = /^(all|r:[a-z0-9]{1,20}|u:[0-9a-f]{32})$/.test(b.to) ? b.to : 'all';
+      await store.set([key, id], news ? { id, text, pin: b.pin === true, at: Date.now(), by: me.name } : { id, text, to, due: Math.max(0, Number(b.due) || 0), at: Date.now(), by: me.name, done: {} });
+      await alog(store, me, news ? 'team.news' : 'team.task', { text: text.slice(0, 80) }); return json({ ok: true, id });
     }
     return fail('Unbekannter Team-Befehl', 404);
   }
@@ -902,6 +1001,13 @@ async function manageApi(store, req, p, ctx) {
     const until = mins > 0 && mins <= 1440 * 366 ? now + mins * 60000 : mins === 0 ? now + FOREVER : 0;
     if (!until) return fail('Ungültige Dauer');
     if (!isOwner(me) && await isTeamMember(store, to)) return fail('Nur der Besitzer darf Team-Mitglieder sperren.', 403);
+    // Regeln aus der Team-Zentrale: gelten für alle im Team, nie für den Besitzer
+    const rules = isAdmin && !isOwner(me) ? await teamCfg(store) : null, dayCnt = ['tcnt', me.uuid, dayKey()];
+    if (rules) {
+      if (rules.reason && !txt(b.reason, 80)) return fail('Der Besitzer verlangt bei jeder Sperre einen Grund.');
+      if (rules.maxBan && (mins === 0 || mins > rules.maxBan)) return fail(`Das Team darf höchstens ${rules.maxBan % 1440 ? Math.round(rules.maxBan / 60) + ' Stunden' : rules.maxBan / 1440 + ' Tage'} sperren.`, 403);
+      if (rules.perDay && ((await store.get(dayCnt)) || 0) >= rules.perDay) return fail(`Du hast heute schon ${rules.perDay} Sperren vergeben. Mehr erlaubt der Besitzer nicht.`, 403);
+    }
     const cur = await activeBan(store, to);
     if (!isAdmin) {
       const r = right(srv, 'ban');
@@ -924,6 +1030,7 @@ async function manageApi(store, req, p, ctx) {
     const log = { type: 'ban', at: now, uuid: to, name, reason, until, perm: mins === 0, minutes: mins, by: me.name, byUuid: me.uuid, ip: !!ipTagV };
     await store.set(['banlog', stamp()], log);
     await alog(store, me, 'ban', { to, name, reason, minutes: mins });
+    if (rules) await store.set(dayCnt, ((await store.get(dayCnt)) || 0) + 1, 2 * DAY_MS);
     // Falls gerade online: Spiel sofort schließen. Das „close“ ist für ältere Clients.
     await pushInbox(store, to, { from: me.name, kind: 'ban', arg: until + '|' + reason }, { from: me.name, kind: 'close', arg: 'Gebannt: ' + reason });
     return json({ ok: true, until });
@@ -1599,6 +1706,11 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
         // Zählt als Einbruchsversuch und stellt beim Besitzer den Antrag, den ganzen Launcher zu sperren (nur er entscheidet).
         const now = Date.now(); if (now - (tb.last || 0) > 60_000 || !tb.ask) await store.set(['tban', me.uuid], { ...tb, tries: (tb.tries || 0) + 1, last: now, what: p, ask: !tb.full });
         await logIntrusion(store, req, me, 'Aus dem Team gesperrt, versucht: ' + p); return json({ error: 'Du bist aus dem Team gesperrt.', teamBanned: true, reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 }, 403); }
+    }
+    // Notbremse oder Pause: Die Team-Rechte ruhen. Kein Einbruchsversuch, nur ein Hinweis.
+    if (!isOwner(me) && p !== '/admin/me' && (tRank || main || (await teamPerms(store, me.uuid)).length)) {
+      const h = await teamHold(store, me.uuid);
+      if (h) return json({ error: h.kind === 'freeze' ? 'Der Besitzer hat gerade alle Team-Rechte angehalten.' : 'Deine Team-Rechte sind gerade pausiert.', teamHold: h }, 403);
     }
     if (p.startsWith('/admin/x/')) {
       const owner = isOwner(me), team = owner ? TEAM_PERMS : await teamPerms(store, me.uuid);
