@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lizenzen – THHO Client</title>
+<meta name="description" content="Fremde Bausteine im THHO Client und auf dieser Website.">
+<link rel="canonical" href="https://thho.site/lizenzen/">
+<meta name="theme-color" content="#0c0e14">
+<link rel="icon" href="../thho-logo.png">
+<style>
+@font-face{font-family:Poppins;font-weight:400;src:url(../poppins-regular.woff);font-display:swap}
+@font-face{font-family:Poppins;font-weight:500;src:url(../poppins-medium.woff);font-display:swap}
+@font-face{font-family:Poppins;font-weight:700;src:url(../poppins-bold.woff);font-display:swap}
+*{box-sizing:border-box;margin:0}
+:root{--rand:clamp(20px,5vw,72px)}
+html{scroll-behavior:smooth;scroll-padding-top:24px;-webkit-text-size-adjust:100%}
+body{font:400 17px/1.65 Poppins,system-ui,sans-serif;background:#0c0e14;color:#d5d9e3}
+a{color:inherit;text-underline-offset:4px}:focus-visible{outline:3px solid #3b82f6;outline-offset:3px}
+header{display:flex;align-items:center;justify-content:space-between;gap:20px;height:84px;padding:0 var(--rand)}
+.marke{display:flex;align-items:center;gap:11px;font-weight:700;font-size:20px;color:#fff;text-decoration:none}.marke img{border-radius:7px}
+.kopf{padding:56px var(--rand) 64px;border-bottom:1px solid #333743}
+h1{font-size:clamp(42px,6.4vw,92px);line-height:1.04;letter-spacing:-.045em;color:#fff}
+.kopf p{max-width:36em;margin-top:22px;font-size:19px}.kopf .stand{font-size:15px;color:#aab0be}
+main{display:grid;grid-template-columns:260px minmax(0,720px);gap:88px;padding:64px var(--rand) 96px}
+nav{position:sticky;top:32px;align-self:start;font-size:15px}nav a{display:block;padding:7px 0;text-decoration:none;color:#aab0be}nav a:hover{color:#fff;text-decoration:underline}
+section+section{margin-top:56px;padding-top:56px;border-top:1px solid #333743}
+h2{font-size:28px;line-height:1.2;letter-spacing:-.025em;color:#fff;margin-bottom:18px}
+section p+p,section p+ul,section ul+p,section ol+p,section p+ol,section p+blockquote,section blockquote+p{margin-top:14px}
+ul,ol{padding-left:22px}li+li{margin-top:7px}strong{color:#fff;font-weight:700}
+blockquote{margin:0;padding:18px 22px;background:#171a23;border-radius:9px}
+footer{padding:34px var(--rand);border-top:1px solid #333743;font-size:15px;color:#aab0be;display:flex;gap:28px;flex-wrap:wrap}
+@media(max-width:900px){header{height:68px}.kopf{padding-block:36px 44px}main{grid-template-columns:1fr;gap:40px;padding-block:36px 72px}nav{position:static;border-bottom:1px solid #333743;padding-bottom:28px}section+section{margin-top:40px;padding-top:40px}h2{font-size:24px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{body{background:#fff;color:#000}h1,h2,strong,.marke{color:#000}nav,header{display:none}main{display:block}}
+</style>
+</head>
+<body>
+<header><a class="marke" href="../"><img src="../thho-logo.png" alt="" width="34" height="34">THHO Client</a><a href="../">Zur Startseite</a></header>
+<div class="kopf">
+  <h1>Lizenzen</h1>
+  <p>Fremde Bausteine im THHO Client und auf dieser Website.</p>
+  <p class="stand">Stand: 26. Dezember 2026</p>
+</div>
+<main>
+<nav aria-label="Inhalt"><a href="#schrift">Schrift Poppins</a><a href="#figuren">3D-Figuren</a><a href="#launcher">Launcher und Mod</a><a href="#eigenes">Eigenes</a></nav>
+<div>
+<section id="schrift"><h2>Schrift Poppins</h2>
+  <p>Copyright 2020 The Poppins Project Authors (<a href="https://github.com/itfoundry/Poppins" target="_blank" rel="noopener">github.com/itfoundry/Poppins</a>). Lizenz: <a href="https://openfontlicense.org" target="_blank" rel="noopener">SIL Open Font License 1.1</a>. Wir verwenden eine gekürzte Fassung mit weniger Zeichen.</p>
+</section>
+<section id="figuren"><h2>3D-Figuren</h2>
+  <p>three.js, Copyright 2010–2023 Three.js Authors. Lizenz: <a href="https://github.com/mrdoob/three.js/blob/dev/LICENSE" target="_blank" rel="noopener">MIT</a>.</p>
+</section>
+<section id="launcher"><h2>Launcher und Mod</h2>
+  <p>Der Launcher läuft mit Electron (<a href="https://github.com/electron/electron/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>) und Chromium. Deren Lizenztexte liegen im Installationsordner. Die Mod benutzt den Fabric Loader und die Fabric API (<a href="https://github.com/FabricMC/fabric/blob/HEAD/LICENSE" target="_blank" rel="noopener">Apache 2.0</a>).</p>
+  <p>Mods, Shader und Texturen aus dem Launcher kommen von Modrinth. Es gilt die Lizenz, die dort beim jeweiligen Projekt steht.</p>
+</section>
+<section id="eigenes"><h2>Eigenes</h2>
+  <p>Die Pixelschrift und das THHO-Logo sind für den THHO Client gemacht. Minecraft und seine Skins gehören Mojang.</p>
+</section>
+</div>
+</main>
+<footer><a href="../regeln/">Regeln und AGB</a><a href="../datenschutz/">Datenschutz</a><a href="../lizenzen/">Lizenzen</a><a href="../">THHO Client</a><span>Kein offizielles Minecraft-Produkt. Nicht von Mojang oder Microsoft genehmigt oder mit ihnen verbunden.</span></footer>
+</body>
+</html>
