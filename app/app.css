@@ -5,7 +5,7 @@
 @font-face { font-family: "Poppins"; font-weight: 600 900; font-display: swap; src: url("poppins-bold.woff") format("woff"); }
 :root, html[data-look="schwarz"] { --bg: #17150f; --bg2: #26231b; --text: #fff; --muted: #b5b0a3; --dim: #8b8678; --line: #353127; --line2: #4d4839; --a: #ff6a2b; --on-a: #17150f; --bar: #39352a; --input: #211e17; --knopf: #fff; --auf: #17150f; }
 html[data-look="launcher"] { --bg: #0d0617; --bg2: #1d1231; --text: #f4f1ff; --muted: #afa6ca; --dim: #8579a5; --line: #2a1d42; --line2: #423061; --a: #22d3ee; --on-a: #04161a; --bar: #2c1f46; --input: #160d27; --knopf: #f4f1ff; --auf: #0d0617; }
-html[data-look="hell"] { --bg: #f7f4ec; --bg2: #ebe6d9; --text: #17150f; --muted: #69645a; --dim: #857f72; --line: #dfd9ca; --line2: #c9c2b0; --a: #ff6a2b; --on-a: #17150f; --bar: #ddd7c8; --input: #fff; --knopf: #17150f; --auf: #fff; }
+html[data-look="hell"] { --bg: #f7f4ec; --bg2: #ebe6d9; --text: #17150f; --muted: #69645a; --dim: #6d685c; --line: #dfd9ca; --line2: #c9c2b0; --a: #ff6a2b; --on-a: #17150f; --bar: #ddd7c8; --input: #fff; --knopf: #17150f; --auf: #fff; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -189,7 +189,10 @@ h2 { font-size: 30px; font-weight: 700; letter-spacing: -.035em; line-height: 1.
 
 /* Leiste unten */
 .nav { position: fixed; left: 50%; transform: translateX(-50%); width: 100%; max-width: 560px; bottom: 0; height: var(--unten); padding: 0 4px env(safe-area-inset-bottom); display: flex; background: var(--bg); border-top: 1px solid var(--line); z-index: 20; }
-.nav > button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 500; color: var(--dim); position: relative; min-width: 0; } .nav > button.a { color: var(--text); font-weight: 700; }
+.nav > button { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 500; color: var(--dim); position: relative; min-width: 0; } .nav > button.a { color: var(--text); font-weight: 700; }
 .nbadge { position: absolute; top: 11px; left: 50%; margin-left: 8px; width: 11px; height: 11px; border-radius: 50%; background: var(--a); border: 2px solid var(--bg); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--unten) + 86px); width: max-content; max-width: calc(100% - 32px); padding: 13px 18px; border-radius: 12px; background: var(--knopf); color: var(--auf); font-weight: 600; z-index: 50; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.note a { color: inherit; text-underline-offset: 3px; margin-right: 14px; }
+html[data-look="hell"] .zwei small, html[data-look="hell"] .link, html[data-look="hell"] .steps li span, html[data-look="hell"] .album small.done, html[data-look="hell"] .item.me .info b { color: #b23c08; }
+@media (max-width: 330px) { .nav button { font-size: 9px; letter-spacing: -.02em; } } /* Falt-Handy zugeklappt */
