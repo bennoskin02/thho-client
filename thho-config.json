@@ -1,6 +1,6 @@
 {
   "created": "2026-10-20T01:38:25.019Z",
-  "updated": "2026-12-25T22:11:51.599Z",
+  "updated": "2026-12-26T05:24:14.365Z",
   "creators": [
     {
       "code": "BEN",
@@ -11,12 +11,12 @@
   "price": "3,99€",
   "news": "",
   "latest": {
-    "version": "1.11.29",
-    "tag": "v1.11.29",
-    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.29/THHO-Client-Setup-1.11.29.exe",
-    "size": 122966204,
-    "notes": "**THHO Client 1.0**\n\n- Eigene Bildschirme für Wartung und wenn Bugs behoben werden\n- Klarer Sperr-Bildschirm mit Grund und Dauer\n- Kleine Verbesserungen und Fehlerbehebungen",
-    "date": "2026-12-25T22:11:50.922Z"
+    "version": "1.11.30",
+    "tag": "v1.11.30",
+    "url": "https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe",
+    "size": 122982893,
+    "notes": "**THHO Client 1.1**\n\n- Deine Daten im Launcher ansehen, speichern und löschen\n- Status, Server und Spielzeit sehen am Anfang nur noch deine Freunde\n- Kristalle und Pro kann man gerade nicht für echtes Geld kaufen, verdienen geht weiter\n- Das Glücksrad zeigt die echten Chancen und wird nicht mehr abgeschnitten\n- Bessere Lesbarkeit und Bedienung mit der Tastatur\n- Klare Meldungen, wenn das Internet fehlt oder langsam ist",
+    "date": "2026-12-26T05:24:13.732Z"
   },
   "crystalCodes": {
     "164df1cef245a17c7ef9db8fb7c97f4f61c376c2efd49e709b7f24f86537c2f0": 3000,
