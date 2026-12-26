@@ -3,7 +3,7 @@
 // Anmeldung über den echten Minecraft-Account (Mojang "hasJoined"-Prüfung) – niemand kann sich als jemand anderes ausgeben.
 
 const isDeno = typeof Deno !== 'undefined';
-const VERSION = 36;
+const VERSION = 37;
 const MAX_IDS = 120;
 const env = k => (isDeno ? Deno.env.get(k) : typeof process !== 'undefined' ? process.env[k] : '') || '';
 // Fingerabdruck (SHA-256) des Bot-Geheimnisses aus discord-bot/.env – das Geheimnis selbst steht nirgends im Code.
@@ -20,6 +20,8 @@ function memoryStore() {
     async set(k, v, ttl) { m.set(k.join('/'), { v, exp: ttl ? Date.now() + ttl : 0 }); },
     async many(keys) { return Promise.all(keys.map(k => this.get(k))); },
     async del(k) { m.delete(k.join('/')); },
+    async keysBy(prefixes, text, where) { const out = []; for (const [k, e] of m) { const a = k.split('/'); if (prefixes.includes(a[0]) && (where === 'k' ? k : JSON.stringify(e.v)).includes(text)) out.push(a); } return out; },
+    async drop(keys) { for (const k of keys) m.delete(k.join('/')); },
     async delAll(prefix) { const pre = prefix.join('/') + '/'; for (const k of [...m.keys()]) if (k.startsWith(pre)) m.delete(k); },
     async add(k, v) { if (await this.get(k) !== null) return false; await this.set(k, v); return true; },
     async count(prefix) { return (await this.list(prefix, 1e9)).length; },
@@ -34,6 +36,8 @@ async function kvStore() {
     async get(k) { return (await kv.get(k)).value ?? null; },
     async set(k, v, ttl) { await kv.set(k, v, ttl ? { expireIn: ttl } : undefined); },
     async del(k) { await kv.delete(k); },
+    async keysBy(prefixes, text, where) { const out = []; for (const p of prefixes) for await (const e of kv.list({ prefix: [p] })) if ((where === 'k' ? e.key.join('/') : JSON.stringify(e.value)).includes(text)) out.push(e.key); return out; },
+    async drop(keys) { for (const k of keys) await kv.delete(k); },
     async delAll(prefix) { for await (const e of kv.list({ prefix })) await kv.delete(e.key); },
     async add(k, v) { return (await kv.atomic().check({ key: k, versionstamp: null }).set(k, v).commit()).ok; }, // nur anlegen, nie überschreiben
     async count(prefix) { let n = 0; for await (const _ of kv.list({ prefix })) n++; return n; },
@@ -60,6 +64,12 @@ async function d1Store(d1) {
     async get(k) { const r = await d1.prepare('SELECT v, exp FROM kv WHERE k = ?').bind(key(k)).first(); return live(r) ? dec(r.v) : null; },
     async set(k, v, ttl) { await d1.prepare('INSERT OR REPLACE INTO kv (k, v, exp) VALUES (?, ?, ?)').bind(key(k), enc(v), ttl ? Date.now() + ttl : 0).run(); },
     async del(k) { await d1.prepare('DELETE FROM kv WHERE k = ?').bind(key(k)).run(); },
+    /** Schlüssel, in denen text vorkommt (where 'k' = im Schlüssel, 'v' = im Inhalt), nur unter den genannten Arten. */
+    async keysBy(prefixes, text, where) {
+      const { results } = await d1.prepare(`SELECT k FROM kv WHERE (${prefixes.map(() => '(k >= ? AND k < ?)').join(' OR ')}) AND instr(${where === 'k' ? 'k' : 'v'}, ?) > 0`).bind(...prefixes.flatMap(p => [p + '\u0001', p + '\u0002']), text).all();
+      return results.map(r => r.k.split('\u0001'));
+    },
+    async drop(keys) { for (let i = 0; i < keys.length; i += 90) { const part = keys.slice(i, i + 90).map(key); await d1.prepare(`DELETE FROM kv WHERE k IN (${part.map(() => '?').join(',')})`).bind(...part).run(); } },
     async delAll(prefix) { await d1.prepare('DELETE FROM kv WHERE k >= ? AND k < ?').bind(key(prefix) + '\u0001', key(prefix) + '\u0002').run(); },
     async add(k, v) { // nur anlegen, nie überschreiben (verhindert doppelte Einträge auch bei gleichzeitigen Anfragen)
       const r = await d1.prepare('INSERT INTO kv (k, v, exp) VALUES (?, ?, 0) ON CONFLICT(k) DO NOTHING').bind(key(k), enc(v)).run();
@@ -104,10 +114,22 @@ const uuidOk = u => /^[0-9a-f]{32}$/.test(u);
 const idOk = s => s === null || (typeof s === 'string' && /^[a-z0-9_-]{1,40}$/.test(s));
 const randomToken = () => [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
 async function body(req) { try { const t = await req.text(); return t.length > 8000 ? {} : JSON.parse(t || '{}'); } catch { return {}; } }
+/** E-Mail nur gekürzt speichern (be…@web.de): reicht zum Erkennen, verrät aber nicht die ganze Adresse. */
+const shortMail = m => { const [a, b] = String(m || '').split('@'); return a ? a.slice(0, 2) + '…' + (b ? '@' + b : '') : ''; };
 async function sha256hex(t) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 function clientIp(req) { const h = req.headers; return (h.get('cf-connecting-ip') || h.get('x-forwarded-for') || h.get('x-real-ip') || '').split(',')[0].trim(); }
 /** IP als kurzes Kürzel (Hash) – zum Erkennen von Bann-Umgehung. Die echte IP wird nur bei Einbruchsversuchen gespeichert (logIntrusion). */
 async function ipTag(req, me) { if (me && me.uuid === TEST_ID) return ''; const ip = clientIp(req); return ip ? ('ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32)) : ''; }
+
+/** Alte Einträge (bis Server 36) enthielten die volle IP-Adresse: in kleinen Schritten durch das Kürzel ersetzen. */
+let ipsClean = false;
+async function stripIps(store) {
+  if (ipsClean) return;
+  if (await store.get(['ipmig'])) { ipsClean = true; return; }
+  const old = (await store.list(['iplog'])).filter(v => v && v.ip);
+  for (const { ip, ...v } of old.slice(0, 15)) await store.set(['iplog', v.uuid], { ...v, net: 'ip_' + (await sha256hex('thho-ip|' + ip)).slice(0, 32) }, Math.max(60_000, v.at + 60 * DAY_MS - Date.now()));
+  if (old.length <= 15) { await store.set(['ipmig'], Date.now()); ipsClean = true; }
+}
 
 // ---------- Einladungen: Belohnung für den Werber erst nach 1 Stunde Spielzeit des Freundes ----------
 const INVITE_REWARD = 75, INVITE_PLAY_MS = 60 * 60 * 1000, INVITE_MONTH_MAX = 10;
@@ -186,7 +208,8 @@ async function who(req) {
   return (await db()).get(['tok', tok]);
 }
 
-const priv = v => ({ showServer: true, showPlaytime: true, allowJoin: true, public: true, live: true, ...(v.privacy || {}) });
+// everyone = auch Fremde sehen Status, Server und Spielzeit. Am Anfang aus: dann sehen das nur Freunde.
+const priv = v => ({ showServer: true, showPlaytime: true, allowJoin: true, public: true, live: true, everyone: false, ...(v.privacy || {}) });
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const BANNERS = ['aurora', 'galaxy', 'sunset', 'neon', 'ocean', 'lava', 'sakura', 'matrix'];
 function cleanProfile(p) {
@@ -199,13 +222,13 @@ function cleanProfile(p) {
 }
 const isOnline = v => v.seen && Date.now() - v.seen < 150_000 && v.status !== 'invisible';
 /** Öffentliche Sicht auf einen Spieler (respektiert seine Privatsphäre-Einstellungen). */
-function publicView(v) {
-  const pv = priv(v), on = isOnline(v);
+function publicView(v, friend = false) {
+  const pv = priv(v), open = friend || pv.everyone, on = open && isOnline(v);
   return {
     uuid: v.uuid, name: v.name, pro: !!v.pro, online: !!on, status: on ? v.status || 'online' : 'offline',
     server: on && pv.showServer ? v.server || null : null, joinable: !!(on && pv.showServer && pv.allowJoin && v.server),
-    mc: on ? v.mc || null : null, seen: v.seen || 0, cape: v.cape || null,
-    stats: pv.showPlaytime ? v.stats || null : null,
+    mc: on ? v.mc || null : null, seen: open ? v.seen || 0 : 0, cape: v.cape || null,
+    stats: open && pv.showPlaytime ? v.stats || null : null,
     profile: { bio: v.profile?.bio || '', banner: v.pro ? v.profile?.banner || null : null, accent: v.profile?.accent || null },
   };
 }
@@ -357,6 +380,55 @@ async function serverByAddr(store, addr) {
 async function alog(store, me, act, d = {}) {
   await store.set(['alog', stamp()], { at: Date.now(), by: me.name, byUuid: me.uuid, act, ...d }, 365 * DAY_MS);
 }
+// ---------- Eigene Daten ansehen und löschen (Launcher: Einstellungen → Deine Daten) ----------
+// Neue Spieler-Daten im Speicher? Dann hier in beide Listen eintragen und in launcher/src/core/site-datenschutz.html beschreiben.
+/** Bleibt nach dem Löschen: sonst ließen sich Sperren und Belohnungen durch Löschen umgehen, oder Gekauftes und Geschenktes wäre weg. */
+const KEPT = ['Sperren und Verwarnungen, falls es welche gibt', 'Protokolle des Teams und Angriffsversuche, bis ihre Frist abläuft', 'Pro und Geschenke, die du bekommen hast', 'ein Merker, ob du schon eingeladen wurdest und wann du den Tagesbonus geholt hast'];
+async function myData(store, req, p) {
+  if (req.method !== 'POST') return fail('Nicht gefunden', 404);
+  const me = await who(req);
+  if (!me) return fail('Bitte neu anmelden', 401);
+  if (me.uuid === TEST_ID) return fail('Das geht mit dem Testkonto nicht.', 403);
+  const id = me.uuid, isMe = `"uuid":"${id}"`;
+  if (p === '/mydata') {
+    const one = { profil: 'p', freunde: 'fr', anfragenErhalten: 'in', anfragenGesendet: 'out', posteingang: 'inbox', ungelesen: 'unread', eigenesCape: 'capeMeta', discord: 'dcUser', discordPosteingang: 'dcInbox', discordGesperrt: 'dcBan',
+      creatorCode: 'ccof', pro: 'grant', extras: 'spc', eingeladenVon: 'invitedBy', einladungen: 'invcount', einladungenWarten: 'invwait', einladungenOffen: 'invpending', einladungenMonat: 'invmonth', tagesbonus: 'appbonus',
+      anschlussKuerzel: 'ip', spielstarts: 'iplog', sperre: 'ban', launcherSperre: 'llock', launcherStand: 'cv', teamSperre: 'tban', teamPause: 'tpause', teamRang: 'trole' };
+    const vals = await store.many(Object.values(one).map(k => [k, id])), out = {};
+    Object.keys(one).forEach((k, i) => { if (vals[i] !== null) out[k] = vals[i]; });
+    const push = await store.get(['push', id]); if (push) out.handyBenachrichtigungen = push.map(s => ({ adresse: s.endpoint, einstellungen: s.prefs || null }));
+    const many = async (prefix, text, where) => (await store.many((await store.keysBy([prefix], text, where)).slice(-1000))).filter(Boolean);
+    out.namen = (await many('name', isMe, 'v')).map(v => v.name);
+    out.nachrichten = (await many('msg', id, 'k')).sort((a, b) => a.t - b.t);
+    out.dateienInChats = (await many('mediaMeta', `"owner":"${id}"`, 'v')).map(({ kind, mime, size, to }) => ({ kind, mime, size, to }));
+    out.serverRaenge = await many('srvm', id, 'k');
+    out.sperrVerlauf = (await many('banlog', isMe, 'v')).map(({ byUuid, ...v }) => v);
+    out.verwarnungen = await many('twarn', id, 'k');
+    out.abgewieseneAdminZugriffe = (await many('intrude', isMe, 'v')).map(v => ({ grund: v.reason, zeit: v.at, ip: v.ipFull || '' }));
+    return json({ konto: { uuid: id, name: me.name }, stand: new Date().toISOString(), daten: out });
+  }
+  if (me.app) return fail('Löschen geht nur im THHO Client am PC (Einstellungen → Deine Daten).', 403);
+  if (!(await body(req)).sure) return fail('Bitte bestätigen');
+  if (adminNames().includes(String(me.name).toLowerCase()) || await store.get(['trole', id])) return fail('Du bist im THHO-Team. Der Besitzer muss dich zuerst aus dem Team nehmen.', 409);
+  // 1) Aus den Listen anderer Spieler nehmen. Der Server darf pro Aufruf nur wenige Schritte machen, der Launcher ruft bei more noch einmal auf.
+  const rel = (await store.keysBy(['fr', 'in', 'out', 'unread'], `"${id}"`, 'v')).filter(k => k[1] !== id), now = rel.slice(0, 20), lists = await store.many(now);
+  for (let i = 0; i < now.length; i++) {
+    const v = lists[i]; if (!v) continue;
+    if (Array.isArray(v)) await store.set(now[i], v.filter(x => (x.uuid || x) !== id)); else { delete v[id]; await store.set(now[i], v); }
+  }
+  if (rel.length > now.length) return json({ ok: true, more: true });
+  // 2) Alles Eigene
+  const media = [...await store.keysBy(['mediaMeta'], `"owner":"${id}"`, 'v'), ...await store.keysBy(['mediaMeta'], `"to":"${id}"`, 'v')];
+  if (media.length > 15) { for (const k of media.slice(0, 15)) await store.delAll(['media', k[1]]); await store.drop(media.slice(0, 15)); return json({ ok: true, more: true }); }
+  for (const k of media) await store.delAll(['media', k[1]]);
+  const dc = await store.get(['dcUser', id]), banned = await activeBan(store, id);
+  await store.drop([...media, ...(dc ? [['dcId', dc.discordId]] : []), ...(banned ? [] : [['ip', id]]),
+    ...['p', 'fr', 'in', 'out', 'inbox', 'unread', 'capeMeta', 'capeUp', 'push', 'pushq', 'dcUser', 'dcInbox', 'dcRate', 'ccof', 'cctry', 'remote', 'remoteack', 'cv', 'iplog', 'invcount', 'invpending', 'invwait'].map(k => [k, id])]);
+  await store.drop(await store.keysBy(['capeData', 'capeNew', 'msg', 'pushon', 'ccuse', 'ccever', 'srvm'], id, 'k'));
+  await store.drop(await store.keysBy(['name', 'bc', 'pair', 'dcCode', 'tok'], isMe, 'v')); // zuletzt: Anmeldungen (auch die Handy-App)
+  cacheAll = { t: 0, v: [] };
+  return json({ ok: true, kept: KEPT });
+}
 async function activeBan(store, uuid) { const b = await store.get(['ban', uuid]); return b && b.until > Date.now() ? b : null; }
 /** Spieler-Suche über alle, die je im THHO Client waren – auch offline. Eindeutig über die UUID. */
 async function findPlayers(store, q) {
@@ -427,7 +499,8 @@ async function hotGet(name, load) { const c = hot[name]; if (c && Date.now() - c
 const specials = store => hotGet('spc', async () => new Map((await store.list(['spc'])).filter(x => x && x.uuid).map(x => [x.uuid, x])));
 const ownState = store => hotGet('own', async () => (await store.get(['own'])) || {});
 const rainNow = async store => { const r = await hotGet('rain', () => store.get(['rain'])); return r && r.until > Date.now() ? r : null; };
-const liveNow = store => hotGet('live', async () => (await store.get(['live'])) || { rev: 0, prices: {}, off: [] });
+// sale = Verkauf für echtes Geld. Pausiert, bis der Besitzer ihn ausdrücklich anschaltet.
+const liveNow = store => hotGet('live', async () => { const l = (await store.get(['live'])) || { rev: 0, prices: {}, off: [] }; return { ...l, sale: l.sale === true }; });
 /** Was andere (und der Spieler selbst) an Besonderem sehen. null = nichts Besonderes. */
 async function spView(store, uuid, name) {
   const s = (await specials(store)).get(uuid), crown = isOwner({ name });
@@ -475,6 +548,9 @@ async function maintFor(store, me) {
   if (m.team && me && me.uuid !== TEST_ID && await isTeamMember(store, me.uuid) && !await store.get(['tban', me.uuid])) return null;
   return { kind: m.kind || 'wartung', text: m.text, until: m.until, at: m.at };
 }
+/** Launcher vor der neuen 1.0 (intern unter 1.11.29) kennen keine Wartung. Für sie wird daraus eine Sperre mit klarem Grund. */
+const MAINT_TEXT = 'Dringende Wartung. Probier es später nochmal.';
+const oldMaint = m => ({ reason: (m.kind === 'bugs' ? 'Bugs werden behoben' : 'Dringende Wartung') + '. Das gilt gerade für alle, du bist nicht gebannt.' + (m.text && m.text !== MAINT_TEXT ? ' ' + m.text : ''), by: '', at: m.at, until: m.until || Date.now() + 3600_000 });
 /** Launcher-Sperre: kann nur der Besitzer setzen, für jeden Spieler. llock|uuid → { until, reason, by, at } */
 async function activeLock(store, uuid) { const l = await store.get(['llock', uuid]); return l && l.until > Date.now() ? l : null; }
 const taskFor = (t, uuid, rankId) => t.to === 'all' || t.to === 'u:' + uuid || (!!rankId && t.to === 'r:' + rankId);
@@ -694,9 +770,13 @@ async function extrasApi(store, req, p, ctx) {
       }
       if (!Object.keys(cur.look).length) delete cur.look;
       await alog(store, me, 'x.look', { text: (b.look.accent === null ? 'aus' : b.look.accent) || '' });
+    } else if (typeof b.sale === 'boolean') { // Verkauf für echtes Geld: nur der Besitzer
+      if (!owner) return denied();
+      cur.sale = b.sale;
+      await alog(store, me, b.sale ? 'x.sale.on' : 'x.sale.off', {});
     } else return fail('Ungültige Aktion');
     cur.rev = Date.now(); await store.set(['live'], cur); delete hot.live;
-    return json({ ok: true, live: cur });
+    return json({ ok: true, live: { ...cur, sale: cur.sale === true } });
   }
   if (p === '/admin/x/team') { // nur der Besitzer stellt Leute ein
     if (!owner) return denied();
@@ -832,7 +912,7 @@ async function manageApi(store, req, p, ctx) {
       const b = await body(req), now = Date.now(), old = (await store.get(['maint'])) || {};
       if (b.on !== true) { await store.set(['maint'], { ...old, on: false }); maintMemo = { t: 0, v: null }; await alog(store, me, old.kind === 'bugs' ? 'team.bugs.off' : 'team.maint.off', {}); return json({ ok: true }); }
       const mins = Math.floor(Number(b.minutes) || 0); if (mins < 0 || mins > 1440 * 30) return fail('Ungültige Dauer');
-      const m = { on: true, kind: b.kind === 'bugs' ? 'bugs' : 'wartung', text: txt(b.text, 200), until: mins ? now + mins * 60000 : 0, team: b.team === true, kick: b.kick === true, at: now, by: me.name };
+      const m = { on: true, kind: b.kind === 'bugs' ? 'bugs' : 'wartung', text: txt(b.text, 200) || (b.kind === 'bugs' ? '' : MAINT_TEXT), until: mins ? now + mins * 60000 : 0, team: b.team === true, kick: b.kick === true, at: now, by: me.name };
       await store.set(['maint'], m); maintMemo = { t: 0, v: null };
       await alog(store, me, m.kind === 'bugs' ? 'team.bugs' : 'team.maint', { minutes: mins, text: m.text });
       return json({ ok: true, maint: m });
@@ -880,7 +960,7 @@ async function manageApi(store, req, p, ctx) {
     }
     if (p === '/admin/team/test') { // Stand des Testkontos, dazu anmelden, abmelden, zurücksetzen
       const b = post ? await body(req) : {}, old = await store.get(['testtok']);
-      const fresh = v => store.set(['p', TEST_ID], { cape: null, emote: null, emoteAt: 0, seen: 0, ...v, uuid: TEST_ID, name: TEST_NAME, privacy: { public: false, live: false, showServer: false, showPlaytime: false, allowJoin: false } }, 60 * DAY_MS).then(() => { cacheAll.t = 0; });
+      const fresh = v => store.set(['p', TEST_ID], { cape: null, emote: null, emoteAt: 0, seen: 0, ...v, uuid: TEST_ID, name: TEST_NAME, privacy: { public: false, live: false, showServer: false, showPlaytime: false, allowJoin: false, everyone: false } }, 60 * DAY_MS).then(() => { cacheAll.t = 0; });
       if (!await store.get(['p', TEST_ID])) await fresh({});
       if (b.act === 'open') {
         if (old) await store.del(['tok', old]);
@@ -1290,7 +1370,7 @@ async function handle(req) {
     if ('status' in b) cur.status = ['online', 'ingame', 'away', 'dnd', 'invisible'].includes(b.status) ? b.status : 'online';
     if ('server' in b) cur.server = typeof b.server === 'string' && /^[\w.:-]{1,80}$/.test(b.server) ? b.server : null;
     if (b.stats && typeof b.stats === 'object') cur.stats = { total: Math.max(0, Math.min(1e12, Number(b.stats.total) || 0)), week: Math.max(0, Math.min(1e10, Number(b.stats.week) || 0)), today: Math.max(0, Math.min(1e9, Number(b.stats.today) || 0)) };
-    if (b.privacy && typeof b.privacy === 'object') cur.privacy = { showServer: b.privacy.showServer !== false, showPlaytime: b.privacy.showPlaytime !== false, allowJoin: b.privacy.allowJoin !== false, public: b.privacy.public !== false, live: b.privacy.live !== false };
+    if (b.privacy && typeof b.privacy === 'object') cur.privacy = { showServer: b.privacy.showServer !== false, showPlaytime: b.privacy.showPlaytime !== false, allowJoin: b.privacy.allowJoin !== false, public: b.privacy.public !== false, live: b.privacy.live !== false, everyone: b.privacy.everyone === true };
     if (b.profile && typeof b.profile === 'object') cur.profile = cleanProfile(b.profile);
     if ('pro' in b) cur.pro = !!b.pro;
     if ('hideRank' in b) cur.hideRank = !!b.hideRank; // eigener Rang für andere ausgeblendet
@@ -1320,6 +1400,8 @@ async function handle(req) {
     return json({ ok: true });
   }
 
+  if (p === '/mydata' || p === '/mydata/delete') { try { return await myData(store, req, p); } catch (e) { return dbError(e); } }
+
   // Bann-Abfrage: Darf dieses Konto (oder diese IP) über den THHO-Launcher spielen?
   if (p === '/maint') { const m = await maintNow(store); return json({ maint: m ? { kind: m.kind || 'wartung', text: m.text, until: m.until, at: m.at } : null }); } // für Launcher ohne Anmeldung
   if (p === '/teamstatus') { // Hat der Besitzer den ganzen Launcher gesperrt?
@@ -1328,7 +1410,9 @@ async function handle(req) {
     const l = isOwner(me) || !url.searchParams.has('v') ? null : await activeLock(store, me.uuid);
     if (l) return json({ lock: { reason: l.reason, by: l.by, at: l.at, until: l.until } });
     const tb = isOwner(me) ? null : await store.get(['tban', me.uuid]);
-    return json({ lock: tb && tb.full ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 } : null, maint: await maintFor(store, me) });
+    const mt = await maintFor(store, me), neu = url.searchParams.has('v');
+    if (neu && !await store.get(['cv', me.uuid])) await store.set(['cv', me.uuid], 2, 90 * DAY_MS); // merkt: Dieser Launcher kennt den Wartungsbildschirm
+    return json({ lock: tb && tb.full ? { reason: tb.reason || '', by: tb.by || '', at: tb.at || 0 } : !neu && mt ? oldMaint(mt) : null, maint: mt });
   }
   if (p === '/banstatus') {
     const me = await who(req);
@@ -1336,9 +1420,9 @@ async function handle(req) {
     const tag = await ipTag(req, me);
     if (tag && !url.searchParams.has('still')) await store.set(['ip', me.uuid], tag, 1000 * 60 * 60 * 24 * 60);
     const now = Date.now();
-    // Start-Knopf: echte IP mit Name und Uhrzeit für den Admin-Bereich merken (60 Tage)
-    { const ip = me.uuid === TEST_ID ? '' : clientIp(req).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
-      if (ip && !url.searchParams.has('still')) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, ip, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 1000 * 60 * 60 * 24 * 60); } }
+    // Start-Knopf: Name, Uhrzeit und Kürzel des Internet-Anschlusses merken (60 Tage). Die IP-Adresse selbst wird nicht gespeichert.
+    await stripIps(store);
+    if (tag && !url.searchParams.has('still')) { const old = (await store.get(['iplog', me.uuid])) || {}; await store.set(['iplog', me.uuid], { uuid: me.uuid, name: me.name, net: tag, at: now, first: old.first || now, starts: (old.starts || 0) + 1 }, 60 * DAY_MS); }
     let until = 0, reason = '', by = '';
     const ban = await store.get(['ban', me.uuid]);
     if (ban && ban.until > now) { until = ban.until; reason = ban.reason || ''; by = ban.by || ''; }
@@ -1347,6 +1431,7 @@ async function handle(req) {
     if (lock && lock.until > until) { until = lock.until; reason = lock.reason; by = lock.by; }
     // Spiel im Hauptmenü (still) nur schließen, wenn der Besitzer auch laufende Spiele beenden will; beim Start zählt die Wartung immer
     const mt = await maintFor(store, me), maint = mt && (!url.searchParams.has('still') || (await maintNow(store) || {}).kick) ? mt : null;
+    if (maint && !(until > now) && me.uuid !== TEST_ID && !await store.get(['cv', me.uuid])) ({ until, reason, by } = oldMaint(maint)); // alter Launcher
     return json({ banned: until > now, until, reason, by, ...(maint ? { maint } : {}), ...(me.uuid === TEST_ID ? { test: true } : {}) });
   }
 
@@ -1467,7 +1552,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
   // ---------------- Bestenliste, Live, Profile ----------------
   if (p === '/leaderboard') {
     const range = url.searchParams.get('range') === 'total' ? 'total' : 'week';
-    const all = (await allPlayers(store)).filter(v => v.uuid !== TEST_ID && priv(v).showPlaytime && priv(v).public && v.stats);
+    const all = (await allPlayers(store)).filter(v => v.uuid !== TEST_ID && priv(v).showPlaytime && priv(v).public && priv(v).everyone && v.stats);
     const top = all.sort((a, b) => (b.stats[range] || 0) - (a.stats[range] || 0)).slice(0, 50)
       .map((v, i) => ({ rank: i + 1, uuid: v.uuid, name: v.name, pro: !!v.pro, ms: v.stats[range] || 0, online: !!isOnline(v) }));
     return json({ range, players: top });
@@ -1478,7 +1563,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     if (!me) return fail('Bitte neu anmelden', 401);
     const ids = (await store.get(['fr', me.uuid])) || [];
     const vals = (await store.many(ids.map(u => ['p', u]))).filter(v => v && isOnline(v) && priv(v).live);
-    return json({ players: vals.map(publicView).sort((a, b) => (b.status === 'ingame') - (a.status === 'ingame') || a.name.localeCompare(b.name)) });
+    return json({ players: vals.map(v => publicView(v, true)).sort((a, b) => (b.status === 'ingame') - (a.status === 'ingame') || a.name.localeCompare(b.name)) });
   }
   const pm = /^\/(api\/)?p\/([A-Za-z0-9_]{1,16})$/.exec(p);
   if (pm) {
@@ -1666,7 +1751,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
           // Nur verknüpfte Spieler – und nur, wenn ihre Privatsphäre-Einstellungen das erlauben
           const links = (await store.list(['dcUser'])).filter(Boolean);
           const vals = await store.many(links.map(l => ['p', l.uuid]));
-          const players = vals.filter(v => v && isOnline(v) && priv(v).live && priv(v).public).map(publicView).map(v => ({ uuid: v.uuid, name: v.name, status: v.status, server: v.server, mc: v.mc, pro: v.pro }));
+          const players = vals.filter(v => v && isOnline(v) && priv(v).live && priv(v).public && priv(v).everyone).map(v => publicView(v)).map(v => ({ uuid: v.uuid, name: v.name, status: v.status, server: v.server, mc: v.mc, pro: v.pro }));
           return json({ linked: links.length, players });
         }
         return fail('Nicht gefunden', 404);
@@ -1763,7 +1848,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
     if (p === '/bridge/online') {
       const links = (await store.list(['dcUser'])).filter(Boolean);
       const vals = await store.many(links.map(l => ['p', l.uuid]));
-      return json({ players: vals.filter(v => v && isOnline(v) && priv(v).live && priv(v).public).map(publicView).map(v => ({ name: v.name, status: v.status, server: v.server })) });
+      return json({ players: vals.filter(v => v && isOnline(v) && priv(v).live && priv(v).public && priv(v).everyone).map(v => publicView(v)).map(v => ({ name: v.name, status: v.status, server: v.server })) });
     }
     return fail('Nicht gefunden', 404);
   }
@@ -1838,9 +1923,10 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ at: v.at, ip: v.ip || '', email: v.email || '', pw: !!v.pw, path: v.path || '', ua: v.ua || '' })) });
     }
     if (p === '/admin/ips') {
-      const all = (await store.list(['iplog'], 1000)).filter(v => v && v.ip);
-      const per = {}; for (const v of all) per[v.ip] = (per[v.ip] || 0) + 1;
-      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ uuid: v.uuid, name: v.name, ip: v.ip, at: v.at, first: v.first || v.at, starts: v.starts || 1, shared: per[v.ip] - 1 })) });
+      await stripIps(store);
+      const all = (await store.list(['iplog'], 1000)).filter(v => v && v.net);
+      const per = {}; for (const v of all) per[v.net] = (per[v.net] || 0) + 1;
+      return json({ list: all.sort((a, b) => b.at - a.at).slice(0, 300).map(v => ({ uuid: v.uuid, name: v.name, net: v.net.slice(3, 9), at: v.at, first: v.first || v.at, starts: v.starts || 1, shared: per[v.net] - 1 })) });
     }
     if (p === '/admin/announce' && req.method === 'POST') {
       const b = await body(req);
@@ -1880,7 +1966,7 @@ System des Nutzers: Launcher ${String(c.launcher || '?').slice(0, 12)}, ${String
       let email = '', hadPw = false;
       try { const fo = new URLSearchParams((await req.text()).slice(0, 4000)); email = (fo.get('email') || fo.get('user') || fo.get('username') || '').slice(0, 120); hadPw = !!(fo.get('password') || fo.get('pass') || fo.get('pwd')); } catch {}
       const raw = clientIp(req), ipFull = /^[0-9a-fA-F:.]{3,45}$/.test(raw) ? raw : '';
-      const rec = { at: Date.now(), ip: ipFull, email, pw: hadPw, path: p, ua: String(req.headers.get('user-agent') || '').slice(0, 160) };
+      const rec = { at: Date.now(), ip: ipFull, email: shortMail(email), pw: hadPw, path: p, ua: String(req.headers.get('user-agent') || '').slice(0, 160) };
       await store.set(['webtrap', String(rec.at).padStart(14, '0') + '_' + randomToken().slice(0, 6)], rec, 1000 * 60 * 60 * 24 * 90);
       const alertKey = 'wt_' + (ipFull || 'x');
       if (!(await store.get(['webtrapAlert', alertKey]))) {
