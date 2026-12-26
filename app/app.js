@@ -34,7 +34,13 @@
     var opt = { method: body === undefined ? 'GET' : 'POST', headers: {} };
     if (S.token) opt.headers.Authorization = 'Bearer ' + S.token;
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-    return fetch(S.base + path, opt).then(function (r) {
+    // Langsames oder kein Netz: nach 15 Sekunden aufgeben und klar sagen, woran es liegt
+    var ctl = window.AbortController ? new AbortController() : null, uhr = ctl && setTimeout(function () { ctl.abort(); }, 15000);
+    if (ctl) opt.signal = ctl.signal;
+    return fetch(S.base + path, opt).catch(function (e) {
+      clearTimeout(uhr); throw new Error(navigator.onLine === false ? 'Kein Internet. Bist du im Flugmodus?' : e && e.name === 'AbortError' ? 'Das Netz ist gerade zu langsam. Versuch es gleich noch einmal.' : 'Keine Verbindung. Prüf dein Internet und versuch es noch einmal.');
+    }).then(function (r) {
+      clearTimeout(uhr);
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (r.status === 401 && S.token) { logout('Deine Verbindung ist abgelaufen. Bitte neu verbinden.'); throw new Error('abgemeldet'); }
         if (!r.ok) throw new Error(d.error || 'Server nicht erreichbar');
@@ -543,7 +549,7 @@
   function msgHtml(m) {
     var mine = S.me ? m.from === S.me.uuid : m.from === store.get('uuid');
     var t = new Date(m.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    var body = m.type === 'text' ? esc(m.text) : m.type === 'image' ? 'Bild – im Launcher ansehen' : m.type === 'clip' ? 'Clip – im Launcher ansehen' : 'Skin-Emote: ' + esc(m.emoteName || m.emote || '');
+    var body = m.type === 'text' ? '<span dir="auto">' + esc(m.text) + '</span>' : m.type === 'image' ? 'Bild – im Launcher ansehen' : m.type === 'clip' ? 'Clip – im Launcher ansehen' : 'Skin-Emote: ' + esc(m.emoteName || m.emote || '');
     return '<div class="msg ' + (mine ? 'me' : '') + (m.type !== 'text' ? ' media' : '') + '">' + body + '<small>' + t + '</small></div>';
   }
   function loadChat() {
