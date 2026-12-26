@@ -51,7 +51,7 @@ a{color:inherit}canvas{display:block;touch-action:pan-y}button{font:inherit;colo
 .handy{width:370px;height:820px;margin-top:72px;object-fit:cover;object-position:top;border:10px solid #14161c;border-radius:44px;flex:none}
 .fragen{padding:112px var(--rand);display:grid;grid-template-columns:1fr 2fr;gap:48px}.fragen details{border-top:1px solid #333743}.fragen details:last-child{border-bottom:1px solid #333743}
 .fragen summary{padding:20px 0;font-weight:500;font-size:20px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:20px}.fragen summary::-webkit-details-marker{display:none}.fragen summary::after{content:"+";font-size:26px;line-height:1.1}.fragen details[open] summary::after{content:"–"}.fragen details p{padding:0 48px 24px 0;color:#c0c5d1;max-width:42em}
-.schluss{background:var(--akzent);color:var(--akzentText);padding:104px var(--rand);display:flex;align-items:center;justify-content:space-between;gap:48px}.schluss h2{font-size:clamp(72px,10vw,150px)}.schluss .knopf{font-size:21px;padding:20px 34px}.schluss p{margin-top:16px;font-size:16px}.schluss p+p{margin-top:2px}
+.schluss{background:var(--schluss);color:var(--akzentText);padding:104px var(--rand);display:flex;align-items:center;justify-content:space-between;gap:48px}.schluss h2{font-size:clamp(72px,10vw,150px)}.schluss .knopf{font-size:21px;padding:20px 34px}.schluss p{margin-top:16px;font-size:16px}.schluss p+p{margin-top:2px}
 footer{padding:34px var(--rand);display:flex;gap:28px;flex-wrap:wrap;font-size:15px;color:#aab0be}footer span:last-child{margin-left:auto}
 
 @media (max-width:1240px){.teile{display:none}.name{flex-basis:260px}.wahl button{height:74px}}
