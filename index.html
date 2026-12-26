@@ -3,101 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>THHO Client – Minecraft-Client mit Rüstungen, Flügeln, Capes und Emotes</title>
+<title>THHO Client – Wartung</title>
 <link rel="canonical" href="https://thho.site/">
 <meta property="og:site_name" content="THHO Client">
 <meta property="og:url" content="https://thho.site/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="THHO Client">
-<meta property="og:description" content="Kostenloser Minecraft-Client mit Rüstungen, Flügeln, Capes und Tänzen.">
-<meta name="description" content="THHO Client: kostenloser Minecraft-Client für Windows, Linux und Mac. 128 Hüte, Masken und Flügel, 40 Capes, 80 Emotes, FPS-Boost und Handy-App.">
-<meta name="theme-color" content="#e4d3ae">
+<meta property="og:title" content="THHO Client – Wartung">
+<meta property="og:description" content="Der Minecraft-Client THHO ist gerade in Wartung.">
+<meta name="description" content="THHO Client, der Minecraft-Client mit Capes, Emotes und Kosmetik, ist gerade in Wartung.">
+<meta name="theme-color" content="#1d252b">
 <link rel="icon" href="thho-logo.png">
-<link rel="preload" href="poppins-bold.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="stil.css?v=74a7079e">
-<style>:root{--akzent:#e15bb0;--akzentText:#14161c;--schluss:#e15bb0}</style>
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"THHO Client","alternateName":["THHO","thho.site"],"url":"https://thho.site/","inLanguage":"de"},{"@type":"SoftwareApplication","name":"THHO Client","url":"https://thho.site/","applicationCategory":"GameApplication","operatingSystem":"Windows, Linux, macOS","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":["https://github.com/bennoskin02/thho-client"]}]}</script>
+<style>
+@font-face{font-family:Poppins;font-weight:400;src:url(poppins-regular.woff);font-display:swap}
+@font-face{font-family:Poppins;font-weight:500;src:url(poppins-medium.woff);font-display:swap}
+@font-face{font-family:Poppins;font-weight:700;src:url(poppins-bold.woff);font-display:swap}
+*{box-sizing:border-box;margin:0}
+:root{--rand:clamp(20px,5vw,72px)}
+body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;background:#1d252b;color:#f1f3f4;font:400 19px/1.55 Poppins,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+a{color:inherit;text-underline-offset:5px}
+:focus-visible{outline:3px solid #e3b34c;outline-offset:4px}
+header{display:flex;align-items:center;justify-content:space-between;height:84px;padding:0 var(--rand)}
+.marke{display:flex;align-items:center;gap:11px;font-weight:700;font-size:20px}.marke img{border-radius:7px}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:clamp(32px,6vw,110px);padding:24px var(--rand) 48px}
+h1{font-size:clamp(46px,8vw,124px);font-weight:700;letter-spacing:-.05em;line-height:1}
+.grund{font-size:clamp(20px,1.9vw,27px);line-height:1.45;max-width:27em;margin-top:32px}
+.dauer{margin-top:32px;padding-left:20px;border-left:6px solid #e3b34c;font-weight:500}.dauer dt{color:#b9c1c7;font-weight:400;font-size:16px}.dauer dd{margin:0;font-size:21px}
+canvas{display:block;height:min(68vh,640px);width:auto;aspect-ratio:112/160;image-rendering:pixelated}
+footer{padding:28px var(--rand);display:flex;gap:12px 28px;flex-wrap:wrap;font-size:15px;color:#b9c1c7}footer span{margin-left:auto}
+@media (max-width:820px){
+ body{font-size:17px}header{height:68px}
+ main{grid-template-columns:minmax(0,1fr);align-content:start;gap:36px;padding-top:12px}
+ .grund,.dauer{margin-top:22px}canvas{height:auto;width:min(66vw,280px);margin:0 auto}
+ footer span{margin-left:0}
+}
+</style>
 </head>
-<body data-repo="bennoskin02/thho-client">
-<a class="sprung" href="#inhalt">Zum Inhalt</a>
-
-<div class="banner">Die Open Beta ist da!</div>
-<section class="held" id="looks" data-look="pirat" aria-label="Such dir einen Look aus">
-  <header class="kopf">
-    <a class="marke" href="#looks"><img src="thho-logo.png" alt="" width="34" height="34">THHO Client</a>
-    <nav aria-label="Seite">
-      <a href="#capes">Capes</a><a href="#emotes">Emotes</a><a href="#app">Handy-App</a><a href="#fragen">Fragen</a><a href="https://discord.gg/S2GWjhX2UF" target="_blank" rel="noopener">Discord</a>
-      <a class="knopf klein" href="#laden">Herunterladen</a>
-    </nav>
-  </header>
-  <div class="wort" id="wort" aria-hidden="true">PIRAT</div>
-  <canvas class="figur still" id="heldFigur" role="img" aria-label="Minecraft-Figur mit dem Look Pirat"></canvas>
-  <div class="unten" id="inhalt">
-    <div class="ansage">
-      <h1><span class="name-h1">THHO Client</span> Minecraft, aber alle schauen dich an.</h1>
-      <p>Der kostenlose Client mit Rüstungen, Flügeln, Capes und Tänzen, die jeder THHO-Spieler sieht.</p>
-      <div class="laden"><a class="knopf dlWin" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe">Für Windows laden</a><a class="link" href="#laden">Linux und Mac</a></div>
-    </div>
-    <ul class="teile" id="teile" aria-live="polite"></ul>
-  </div>
-  <div class="dock">
-    <div class="wahl" id="wahl" role="group" aria-label="Look wählen"></div>
-    <form class="name" id="nameForm" autocomplete="off">
-      <label for="name">Mit deinem Skin ansehen</label>
-      <div class="feld"><input id="name" name="mcname" maxlength="16" placeholder="Dein Minecraft-Name" spellcheck="false" autocapitalize="off"><button type="submit">Zeigen</button></div>
-      <p id="nameInfo" role="status">Wird bei playerdb.co und mc-heads.net gesucht.</p>
-    </form>
-  </div>
-</section>
-
+<body>
+<header><span class="marke"><img src="thho-logo.png" alt="" width="34" height="34">THHO Client</span><a href="https://discord.gg/S2GWjhX2UF" target="_blank" rel="noopener">Discord</a></header>
 <main>
-  <section class="plakat links" style="--bg:#33415c" id="sets">
-    <canvas class="still" data-figur="ritter" role="img" aria-label="Figur mit Ritterhelm und Schwert"></canvas>
-    <div class="text"><h2>Ritter</h2><p>Stahlhelm mit Goldkanten und rotem Federbusch, dazu ein Langschwert auf dem Rücken.</p><button class="knopf hell" data-anziehen="ritter">Anprobieren</button></div>
-  </section>
-  <section class="plakat rechts helltext" style="--bg:#c9d8b4">
-    <canvas class="still" data-figur="drache" role="img" aria-label="Figur mit Drachenhörnern, Drachenmaske und Drachenflügeln"></canvas>
-    <div class="text"><h2>Drache</h2><p>Hörner, Schuppenmaske und Flügel, die sich bewegen.</p><button class="knopf dunkel" data-anziehen="drache">Anprobieren</button></div>
-  </section>
-  <section class="plakat links" style="--bg:#5b1420">
-    <canvas class="still" data-figur="samurai" role="img" aria-label="Figur mit Samurai-Helm, Oni-Maske und Katana"></canvas>
-    <div class="text"><h2>Samurai</h2><p>Rot lackierter Helm mit goldenen Hörnern, Maske mit weißem Bart und ein Katana.</p><button class="knopf hell" data-anziehen="samurai">Anprobieren</button></div>
-  </section>
-
-  <section class="capes" id="capes">
-    <div class="kopfzeile"><h2>Zeig allen den Rücken.</h2><p>40 Capes, viele davon bewegen sich. Bezahlt wird mit Kristallen, die du jeden Tag kostenlos abholen kannst.</p></div>
-    <div class="reihe" id="capeReihe"></div>
-  </section>
-
-  <section class="tanz" id="emotes">
-    <div class="kopfzeile"><h2>Gewonnen? Tanz.</h2><p>80 Emotes und Tänze, viele sogar beim Laufen. Tipp auf ein Feld für den nächsten.</p></div>
-    <div class="felder" id="felder"></div>
-  </section>
-
-  <section class="sonst">
-    <h2>Und das Spiel läuft auch besser.</h2>
-    <p>FPS-Boost ist schon eingebaut. Mods, Shader und Texturen holst du dir mit einem Klick. Dazu PvP-Anzeigen, Freunde mit Chat und eine Kindersicherung mit PIN. Updates kommen von selbst.</p>
-  </section>
-
-  <section class="app" id="app">
-    <div class="text"><h2>Auch auf dem Handy.</h2><p>Kristalle abholen, mit Freunden schreiben, im Shop stöbern. Kostenlos und ohne App Store.</p>
-      <a class="knopf dunkel" href="app/">App öffnen</a>
-      <p class="klein"><b>iPhone:</b> in Safari öffnen, Teilen, „Zum Home-Bildschirm“.<br><b>Android:</b> im Menü „App installieren“.</p></div>
-    <img class="handy" src="app-start.jpg" alt="Startseite der THHO-App mit deiner Figur und dem Knopf zum Spielstart" loading="lazy">
-  </section>
-
-  <section class="fragen" id="fragen">
-    <h2>Fragen</h2>
-    <div class="liste"><details><summary>Ist der THHO Client kostenlos?</summary><p>Ja. Der Client mit allen Grundfunktionen ist kostenlos. THHO Pro und Kristalle für den Shop sind freiwillig – damit holst du dir Capes, Emotes, Namensfarben und mehr.</p></details><details><summary>Brauche ich Minecraft?</summary><p>Ja, du meldest dich mit dem Microsoft-Konto an, mit dem du Minecraft Java Edition gekauft hast.</p></details><details><summary>Ist das erlaubt auf Servern?</summary><p>Der THHO Client enthält keine Cheats. PvP-Anzeigen zeigen nur Informationen, die dein Spiel ohnehin hat.</p></details><details><summary>Sehen andere meine Capes und Emotes?</summary><p>Ja – alle anderen Spieler mit THHO Client sehen dein Cape, deine Emotes, Namensfarbe und das THHO-Logo vor deinem Namen.</p></details><details><summary>Läuft der THHO Client auf Linux?</summary><p>Ja. Lade das Linux-Paket (.tar.gz), entpacke es und starte install.sh – danach findest du den THHO Client im Startmenü. Updates kommen auch unter Linux automatisch.</p></details><details><summary>Gibt es den THHO Client für Mac?</summary><p>Ja, für Macs mit Apple-Chip (M1 und neuer) und für ältere Intel-Macs. Zip öffnen, THHO Client in „Programme“ ziehen und beim ersten Start einmal mit Rechtsklick → Öffnen starten.</p></details><details><summary>Wie bekomme ich Updates?</summary><p>Automatisch: Der Client lädt neue Versionen selbst und installiert sie, sobald Minecraft geschlossen ist.</p></details></div>
-  </section>
-
-  <section class="schluss" id="laden">
-    <h2>Bereit?</h2>
-    <div><a class="knopf hell dlWin" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe">Für Windows laden</a>
-      <p>Auch für <a class="dlLinux" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe">Linux</a>, <a class="dlMac" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe">Mac</a> und <a class="dlMacIntel" href="https://github.com/bennoskin02/thho-client/releases/download/v1.11.30/THHO-Client-Setup-1.11.30.exe">ältere Intel-Macs</a>.</p><p id="version">1.1</p></div>
-  </section>
+  <div>
+    <h1>Wartung</h1>
+    <p class="grund">Wir warten aktuell auf unsere Verkaufslizenz. Vielen Dank für euer Verständnis!</p>
+    <dl class="dauer"><dt>Dauer</dt><dd>Bis die Lizenz angenommen ist</dd></dl>
+  </div>
+  <canvas id="kran" width="112" height="160" role="img" aria-label="Ein Kran baut das THHO-Logo aus Blöcken zusammen"></canvas>
 </main>
-<footer><span>THHO Client</span><a href="regeln/">Regeln und AGB</a><a href="datenschutz/">Datenschutz</a><a href="lizenzen/">Lizenzen</a><a href="https://discord.gg/S2GWjhX2UF" target="_blank" rel="noopener">Discord</a><a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" target="_blank" rel="noopener">Überraschung</a><span>Made By Bennoskin.</span></footer>
-<script src="three.min.js?v=74a7079e" defer></script><script src="teile.js?v=74a7079e" defer></script><script src="preview3d.js?v=74a7079e" defer></script><script src="emotes.js?v=74a7079e" defer></script><script src="seite.js?v=74a7079e" defer></script>
+<footer><a href="regeln/">Regeln und AGB</a><a href="datenschutz/">Datenschutz</a><a href="lizenzen/">Lizenzen</a><a href="app/">Handy-App</a><span>Made By Bennoskin.</span></footer>
+<script src="baustelle.js"></script><script>baustelle(document.getElementById('kran'));</script>
 </body>
 </html>
